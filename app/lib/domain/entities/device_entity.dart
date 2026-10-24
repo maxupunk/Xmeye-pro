@@ -1,0 +1,226 @@
+/// Qualidade do fluxo de vídeo (Main Stream HD = 0, Extra Stream SD = 1).
+enum StreamQuality {
+  hdMain(0, 'HD'),
+  sdExtra(1, 'SD');
+
+  final int streamIndex;
+  final String label;
+  const StreamQuality(this.streamIndex, this.label);
+}
+
+/// Comandos PTZ suportados pelo protocolo `OPPTZControl` (`msg_id = 1400`).
+enum PtzCommand {
+  directionUp('DirectionUp'),
+  directionDown('DirectionDown'),
+  directionLeft('DirectionLeft'),
+  directionRight('DirectionRight'),
+  directionLeftUp('DirectionLeftUp'),
+  directionRightUp('DirectionRightUp'),
+  directionLeftDown('DirectionLeftDown'),
+  directionRightDown('DirectionRightDown'),
+  zoomWide('ZoomWide'),
+  zoomTile('ZoomTile'),
+  focusNear('FocusNear'),
+  focusFar('FocusFar'),
+  irisSmall('IrisSmall'),
+  irisLarge('IrisLarge'),
+  setPreset('SetPreset'),
+  gotoPreset('GotoPreset'),
+  clearPreset('ClearPreset');
+
+  final String protocolName;
+  const PtzCommand(this.protocolName);
+}
+
+/// Representa um canal individual de um NVR/DVR/IPC.
+class ChannelEntity {
+  final int index; // 0-indexed (0..N-1)
+  final String name;
+
+  const ChannelEntity({
+    required this.index,
+    required this.name,
+  });
+
+  int get displayNumber => index + 1;
+
+  String get codeLabel =>
+      'CH-${displayNumber.toString().padLeft(2, '0')}';
+
+  Map<String, dynamic> toJson() => {
+    'index': index,
+    'name': name,
+  };
+
+  factory ChannelEntity.fromJson(Map<String, dynamic> json) {
+    final int idx = json['index'] is int ? json['index'] as int : 0;
+    final String rawName = json['name'] is String ? json['name'] as String : '';
+    return ChannelEntity(
+      index: idx,
+      name: rawName.isEmpty ? 'CANAL ${idx + 1}' : rawName,
+    );
+  }
+}
+
+/// Representa um dispositivo local (NVR, DVR ou IPC) salvo na aplicação.
+class DeviceEntity {
+  final String id;
+  final String name;
+  final String host;
+  final int tcpPort;
+  final int rtspPort;
+  final String username;
+  final String password;
+  final String serialNumber;
+  final String deviceType;
+  final int channelCount;
+  final List<ChannelEntity> channels;
+  final bool isOnline;
+
+  const DeviceEntity({
+    required this.id,
+    required this.name,
+    required this.host,
+    this.tcpPort = 34567,
+    this.rtspPort = 554,
+    this.username = 'admin',
+    this.password = '',
+    this.serialNumber = '',
+    this.deviceType = 'NVR',
+    this.channelCount = 1,
+    this.channels = const [],
+    this.isOnline = false,
+  });
+
+  List<ChannelEntity> get effectiveChannels {
+    if (channels.isNotEmpty && channels.length >= channelCount) {
+      return channels;
+    }
+    return List<ChannelEntity>.generate(
+      channelCount < 1 ? 1 : channelCount,
+      (int idx) {
+        for (final ChannelEntity ch in channels) {
+          if (ch.index == idx) {
+            return ch;
+          }
+        }
+        return ChannelEntity(index: idx, name: 'CANAL ${idx + 1}');
+      },
+    );
+  }
+
+  DeviceEntity copyWith({
+    String? id,
+    String? name,
+    String? host,
+    int? tcpPort,
+    int? rtspPort,
+    String? username,
+    String? password,
+    String? serialNumber,
+    String? deviceType,
+    int? channelCount,
+    List<ChannelEntity>? channels,
+    bool? isOnline,
+  }) {
+    return DeviceEntity(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      host: host ?? this.host,
+      tcpPort: tcpPort ?? this.tcpPort,
+      rtspPort: rtspPort ?? this.rtspPort,
+      username: username ?? this.username,
+      password: password ?? this.password,
+      serialNumber: serialNumber ?? this.serialNumber,
+      deviceType: deviceType ?? this.deviceType,
+      channelCount: channelCount ?? this.channelCount,
+      channels: channels ?? this.channels,
+      isOnline: isOnline ?? this.isOnline,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'host': host,
+    'tcpPort': tcpPort,
+    'rtspPort': rtspPort,
+    'username': username,
+    'password': password,
+    'serialNumber': serialNumber,
+    'deviceType': deviceType,
+    'channelCount': channelCount,
+    'channels': channels.map((ChannelEntity c) => c.toJson()).toList(),
+    'isOnline': isOnline,
+  };
+
+  factory DeviceEntity.fromJson(Map<String, dynamic> json) {
+    final List<ChannelEntity> parsedChannels = <ChannelEntity>[];
+    if (json['channels'] is List) {
+      for (final Object? item in json['channels'] as List<Object?>) {
+        if (item is Map<String, dynamic>) {
+          parsedChannels.add(ChannelEntity.fromJson(item));
+        }
+      }
+    }
+    return DeviceEntity(
+      id: json['id'] is String ? json['id'] as String : '',
+      name: json['name'] is String ? json['name'] as String : 'Dispositivo',
+      host: json['host'] is String ? json['host'] as String : '',
+      tcpPort: json['tcpPort'] is int ? json['tcpPort'] as int : 34567,
+      rtspPort: json['rtspPort'] is int ? json['rtspPort'] as int : 554,
+      username: json['username'] is String ? json['username'] as String : 'admin',
+      password: json['password'] is String ? json['password'] as String : '',
+      serialNumber:
+          json['serialNumber'] is String ? json['serialNumber'] as String : '',
+      deviceType:
+          json['deviceType'] is String ? json['deviceType'] as String : 'NVR',
+      channelCount: json['channelCount'] is int ? json['channelCount'] as int : 1,
+      channels: parsedChannels,
+      isOnline: json['isOnline'] is bool ? json['isOnline'] as bool : false,
+    );
+  }
+}
+
+/// Dispositivo descoberto na rede local via broadcast UDP `34569` (`msg_id = 1530/1531`).
+class DiscoveredDevice {
+  final String hostIp;
+  final String hostName;
+  final int tcpPort;
+  final int httpPort;
+  final String macAddress;
+  final String serialNumber;
+  final int channelCount;
+
+  const DiscoveredDevice({
+    required this.hostIp,
+    required this.hostName,
+    required this.tcpPort,
+    required this.httpPort,
+    required this.macAddress,
+    required this.serialNumber,
+    required this.channelCount,
+  });
+}
+
+/// Segmento de gravação retornado por `OPFileQuery` (`msg_id = 1440/1441`).
+class RecordingSegment {
+  final int channel;
+  final String fileName;
+  final DateTime beginTime;
+  final DateTime endTime;
+  final int fileLengthKb;
+
+  const RecordingSegment({
+    required this.channel,
+    required this.fileName,
+    required this.beginTime,
+    required this.endTime,
+    required this.fileLengthKb,
+  });
+
+  Duration get duration => endTime.difference(beginTime);
+
+  double get sizeMegabytes => fileLengthKb / 1024.0;
+}
+

@@ -1,0 +1,505 @@
+import 'package:flutter/material.dart';
+
+import '../../core/theme/xmeye_theme.dart';
+import '../../core/utils/result.dart';
+import '../../data/network/dvrip_client.dart';
+import '../../domain/entities/device_entity.dart';
+import '../../domain/repositories/i_device_repository.dart';
+import 'add_device_screen.dart';
+import 'monitor_screen.dart';
+import 'playback_screen.dart';
+
+/// Tela principal de lista de dispositivos locais replicando `DeviceListFragment`
+/// (`res/layout/fragment_device_list.xml`).
+class DeviceListScreen extends StatefulWidget {
+  final IDeviceRepository repository;
+  final VoidCallback? onSnapshotsChanged;
+
+  const DeviceListScreen({
+    super.key,
+    required this.repository,
+    this.onSnapshotsChanged,
+  });
+
+  @override
+  State<DeviceListScreen> createState() => _DeviceListScreenState();
+}
+
+class _DeviceListScreenState extends State<DeviceListScreen> {
+  List<DeviceEntity> _devices = <DeviceEntity>[];
+  final Set<String> _expandedDeviceIds = <String>{};
+  String _searchQuery = '';
+  bool _isLoading = true;
+  bool _isRefreshingStatus = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedDevices();
+  }
+
+  Future<void> _loadSavedDevices() async {
+    setState(() => _isLoading = true);
+    final List<DeviceEntity> list = await widget.repository.loadDevices();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _devices = list;
+      for (final DeviceEntity d in list) {
+        _expandedDeviceIds.add(d.id);
+      }
+      _isLoading = false;
+    });
+    if (list.isNotEmpty) {
+      _refreshOnlineStatuses();
+    }
+  }
+
+  Future<void> _refreshOnlineStatuses() async {
+    if (_isRefreshingStatus || _devices.isEmpty) {
+      return;
+    }
+    setState(() => _isRefreshingStatus = true);
+
+    for (int i = 0; i < _devices.length; i++) {
+      final DeviceEntity d = _devices[i];
+      final DvripClient client = DvripClient(
+        host: d.host,
+        port: d.tcpPort,
+        timeout: const Duration(seconds: 3),
+      );
+      final Result<DvripSessionInfo> res = await client.loginAndFetchInfo(
+        username: d.username,
+        password: d.password,
+      );
+      await client.close();
+
+      if (!mounted) {
+        return;
+      }
+
+      if (res is Success<DvripSessionInfo>) {
+        final DvripSessionInfo info = res.value;
+        final DeviceEntity updated = d.copyWith(
+          isOnline: true,
+          channelCount: info.channelCount,
+          channels: info.channels,
+          serialNumber:
+              info.serialNumber.isNotEmpty ? info.serialNumber : d.serialNumber,
+          deviceType: info.deviceType,
+        );
+        await widget.repository.saveDevice(updated);
+        setState(() {
+          _devices[i] = updated;
+        });
+      } else {
+        setState(() {
+          _devices[i] = d.copyWith(isOnline: false);
+        });
+      }
+    }
+
+    if (mounted) {
+      setState(() => _isRefreshingStatus = false);
+    }
+  }
+
+  Future<void> _openAddOrEditDevice([DeviceEntity? existing]) async {
+    final DeviceEntity? result = await Navigator.of(context).push<DeviceEntity>(
+      MaterialPageRoute<DeviceEntity>(
+        builder: (_) => AddDeviceScreen(existingDevice: existing),
+      ),
+    );
+    if (result != null) {
+      await widget.repository.saveDevice(result);
+      await _loadSavedDevices();
+    }
+  }
+
+  Future<void> _confirmDeleteDevice(DeviceEntity device) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Remover Dispositivo'),
+        content: Text(
+          'Deseja remover "${device.name}" (${device.host}) da lista local?',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: XmeyeColors.recordRed,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Remover'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.repository.deleteDevice(device.id);
+      await _loadSavedDevices();
+    }
+  }
+
+  void _openMonitor(
+    DeviceEntity device, {
+    int initialChannel = 0,
+    int? initialGridCount,
+  }) {
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => MonitorScreen(
+              device: device,
+              repository: widget.repository,
+              initialChannelIndex: initialChannel,
+              initialGridCount: initialGridCount,
+            ),
+          ),
+        )
+        .then((_) => widget.onSnapshotsChanged?.call());
+  }
+
+  void _openPlayback(DeviceEntity device) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlaybackScreen(device: device),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<DeviceEntity> filtered = _devices.where((DeviceEntity d) {
+      if (_searchQuery.trim().isEmpty) {
+        return true;
+      }
+      final String q = _searchQuery.toLowerCase();
+      return d.name.toLowerCase().contains(q) ||
+          d.host.toLowerCase().contains(q) ||
+          d.serialNumber.toLowerCase().contains(q);
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Lista de Dispositivos (Local)'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Atualizar Status na Rede Local',
+            onPressed: _isRefreshingStatus ? null : _refreshOnlineStatuses,
+            icon: _isRefreshingStatus
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync),
+          ),
+          IconButton(
+            tooltip: 'Adicionar Dispositivo (+)',
+            onPressed: () => _openAddOrEditDevice(),
+            icon: const Icon(
+              Icons.add_circle_outline,
+              color: XmeyeColors.primary,
+              size: 26,
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: Column(
+        children: <Widget>[
+          // Barra de filtro rápido idêntica ao topo do DeviceListFragment
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: TextField(
+              onChanged: (String v) => setState(() => _searchQuery = v),
+              decoration: InputDecoration(
+                hintText: 'Filtrar dispositivo por nome, IP ou serial...',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                filled: true,
+                fillColor: XmeyeColors.background,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : filtered.isEmpty
+                    ? _buildEmptyState()
+                    : ListView.builder(
+                        padding: const EdgeInsets.only(top: 6, bottom: 24),
+                        itemCount: filtered.length,
+                        itemBuilder: (BuildContext context, int index) {
+                          return _buildDeviceCard(filtered[index]);
+                        },
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                color: XmeyeColors.primary.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.dvr,
+                size: 44,
+                color: XmeyeColors.primary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Nenhum NVR ou Câmera Local Adicionado',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: XmeyeColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Acesso direto via rede local sem nuvem, sem anúncios e sem popups.\n'
+              'Adicione pelo endereço IP (ex: 10.0.0.10) ou use a busca automática LAN.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: XmeyeColors.textSecondary),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: () => _openAddOrEditDevice(),
+              icon: const Icon(Icons.add),
+              label: const Text('Adicionar Dispositivo Local'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDeviceCard(DeviceEntity device) {
+    final bool isExpanded = _expandedDeviceIds.contains(device.id);
+    final List<ChannelEntity> channels = device.effectiveChannels;
+
+    return Card(
+      child: Column(
+        children: <Widget>[
+          InkWell(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+            onTap: () => _openMonitor(
+              device,
+              initialChannel: 0,
+              initialGridCount: device.channelCount > 1 ? 4 : 1,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: device.isOnline
+                          ? XmeyeColors.primary.withValues(alpha: 0.12)
+                          : Colors.grey.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      device.channelCount > 1 ? Icons.dns : Icons.videocam,
+                      color: device.isOnline
+                          ? XmeyeColors.primary
+                          : XmeyeColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                device.name,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: XmeyeColors.textPrimary,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: device.isOnline
+                                    ? XmeyeColors.onlineGreen.withValues(
+                                        alpha: 0.15,
+                                      )
+                                    : Colors.grey.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                device.isOnline ? 'Online' : 'Local',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: device.isOnline
+                                      ? const Color(0xFF2B8A3E)
+                                      : XmeyeColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${device.host}:${device.tcpPort}  •  ${device.deviceType} (${device.channelCount} canais)',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: XmeyeColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Reprodução Remota (Gravações)',
+                    icon: const Icon(
+                      Icons.history,
+                      color: XmeyeColors.primary,
+                    ),
+                    onPressed: () => _openPlayback(device),
+                  ),
+                  IconButton(
+                    tooltip: 'Editar Credenciais / IP',
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      size: 20,
+                      color: XmeyeColors.textSecondary,
+                    ),
+                    onPressed: () => _openAddOrEditDevice(device),
+                  ),
+                  IconButton(
+                    tooltip: 'Excluir Dispositivo',
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 20,
+                      color: XmeyeColors.recordRed,
+                    ),
+                    onPressed: () => _confirmDeleteDevice(device),
+                  ),
+                  IconButton(
+                    tooltip: isExpanded ? 'Recolher Canais' : 'Expandir Canais',
+                    icon: Icon(
+                      isExpanded ? Icons.expand_less : Icons.expand_more,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        if (isExpanded) {
+                          _expandedDeviceIds.remove(device.id);
+                        } else {
+                          _expandedDeviceIds.add(device.id);
+                        }
+                      });
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (isExpanded) ...<Widget>[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: channels.map((ChannelEntity ch) {
+                      return ActionChip(
+                        avatar: CircleAvatar(
+                          backgroundColor: XmeyeColors.primary,
+                          foregroundColor: Colors.white,
+                          radius: 11,
+                          child: Text(
+                            '${ch.displayNumber}',
+                            style: const TextStyle(fontSize: 10),
+                          ),
+                        ),
+                        label: Text('${ch.codeLabel}: ${ch.name}'),
+                        onPressed: () => _openMonitor(
+                          device,
+                          initialChannel: ch.index,
+                          initialGridCount: 1,
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: <Widget>[
+                      TextButton.icon(
+                        onPressed: () => _openMonitor(
+                          device,
+                          initialChannel: 0,
+                          initialGridCount: 4,
+                        ),
+                        icon: const Icon(Icons.grid_view, size: 18),
+                        label: const Text('Abrir Mosaico 4 Telas'),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        onPressed: () => _openMonitor(
+                          device,
+                          initialChannel: 0,
+                          initialGridCount: device.channelCount > 4 ? 9 : 4,
+                        ),
+                        icon: const Icon(Icons.play_arrow, size: 18),
+                        label: const Text('Preview Todos os Canais'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
