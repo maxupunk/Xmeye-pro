@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 /// Tipo de quadro encapsulado no fluxo de mídia Xiongmai (`msg_id = 1412` / `1422`).
 enum XiongmaiFrameType {
-  videoIFrame, // 0xFC (H.264) ou 0xFE (H.265) - Header de 16 bytes
+  videoIFrame, // 0xFC (H.264/H.265) ou 0xFE - Header de 16 bytes
   videoPFrame, // 0xFD - Header de 8 bytes
   audioFrame, // 0xFA - Header de 8 bytes (G.711A)
   infoFrame, // 0xF9 - Header de 8 bytes
@@ -12,11 +12,13 @@ enum XiongmaiFrameType {
 class XiongmaiFrame {
   final XiongmaiFrameType type;
   final int marker;
+  final String codec; // 'h264' ou 'hevc'
   final Uint8List data;
 
   const XiongmaiFrame({
     required this.type,
     required this.marker,
+    this.codec = 'h264',
     required this.data,
   });
 
@@ -29,6 +31,10 @@ class XiongmaiFrame {
 /// Converte pacotes `OPMonitor` (1412) e `OPPlayBack` (1422) em H.264/H.265 Annex-B puro.
 class XiongmaiDemuxer {
   final BytesBuilder _buffer = BytesBuilder(copy: false);
+  String _detectedCodec = 'h264';
+
+  /// Retorna `'hevc'` se o canal for H.265 (`byte[4] == 0x03`) ou `'h264'` (`byte[4] == 0x02`).
+  String get detectedCodec => _detectedCodec;
 
   /// Alimenta novos bytes brutos de pacotes `1412`/`1422` e retorna os quadros demuxados.
   List<XiongmaiFrame> pushChunk(Uint8List chunk) {
@@ -46,7 +52,6 @@ class XiongmaiDemuxer {
           bytes[pos + 2] != 0x01) {
         final int nextIdx = _findStartCode(bytes, pos + 1);
         if (nextIdx == -1) {
-          // Mantém os últimos 3 bytes caso um start code esteja cortado na borda
           pos = bytes.length - 3;
           if (pos < 0) {
             pos = 0;
@@ -61,9 +66,15 @@ class XiongmaiDemuxer {
 
       final int marker = bytes[pos + 3];
       if (marker == 0xFC || marker == 0xFE) {
-        // I-Frame: cabeçalho de 16 bytes, tamanho uint32 LE nos bytes 12..15
+        // I-Frame: cabeçalho de 16 bytes, byte[4] = codec (0x02=H264, 0x03=HEVC), uint32 len em 12..15
         if (pos + 16 > bytes.length) {
           break;
+        }
+        final int codecByte = bytes[pos + 4];
+        if (codecByte == 0x03 || marker == 0xFE) {
+          _detectedCodec = 'hevc';
+        } else if (codecByte == 0x02) {
+          _detectedCodec = 'h264';
         }
         final ByteData view = ByteData.sublistView(bytes, pos, pos + 16);
         final int payloadLen = view.getUint32(12, Endian.little);
@@ -81,6 +92,7 @@ class XiongmaiDemuxer {
           XiongmaiFrame(
             type: XiongmaiFrameType.videoIFrame,
             marker: marker,
+            codec: _detectedCodec,
             data: payload,
           ),
         );
@@ -103,6 +115,7 @@ class XiongmaiDemuxer {
           XiongmaiFrame(
             type: XiongmaiFrameType.videoPFrame,
             marker: marker,
+            codec: _detectedCodec,
             data: payload,
           ),
         );
@@ -123,6 +136,7 @@ class XiongmaiDemuxer {
                 ? XiongmaiFrameType.audioFrame
                 : XiongmaiFrameType.infoFrame,
             marker: marker,
+            codec: _detectedCodec,
             data: payload,
           ),
         );
@@ -170,4 +184,3 @@ class XiongmaiDemuxer {
 
   void clear() => _buffer.clear();
 }
-

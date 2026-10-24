@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -35,11 +36,18 @@ class MonitorScreen extends StatefulWidget {
 }
 
 class _MonitorScreenState extends State<MonitorScreen> {
+  late DeviceEntity _device;
   final Map<int, Player> _players = <int, Player>{};
   final Map<int, VideoController> _controllers = <int, VideoController>{};
+  final Map<int, LiveChannelProxy> _proxies = <int, LiveChannelProxy>{};
   final Map<int, StreamQuality> _channelQualities = <int, StreamQuality>{};
+  final Map<int, String?> _channelErrors = <int, String?>{};
+  final Set<int> _openingChannels = <int>{};
 
   DvripClient? _ptzClient;
+  Timer? _bitrateTimer;
+  int _lastTotalBytes = 0;
+  double _currentKbps = 0.0;
 
   late int _selectedChannel;
   int _gridCount = 4;
@@ -54,39 +62,89 @@ class _MonitorScreenState extends State<MonitorScreen> {
   @override
   void initState() {
     super.initState();
+    _device = widget.device;
     _selectedChannel = widget.initialChannelIndex.clamp(
       0,
-      widget.device.channelCount - 1,
+      (_device.channelCount > 0 ? _device.channelCount : 1) - 1,
     );
     _gridCount = widget.initialGridCount ??
-        (widget.device.channelCount > 1 ? 4 : 1);
+        (_device.channelCount > 1 ? 4 : 1);
     if (_gridCount > 1) {
       _previousGridCountBeforeSingle = _gridCount;
       _currentPage = _selectedChannel ~/ _gridCount;
     }
 
-    _initPtzSession();
-    _syncVisiblePlayers();
+    _startBitrateMonitor();
+    _initSessionAndChannels();
   }
 
-  Future<void> _initPtzSession() async {
+  void _startBitrateMonitor() {
+    _bitrateTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      int total = 0;
+      for (final LiveChannelProxy proxy in _proxies.values) {
+        total += proxy.bytesReceived;
+      }
+      final int delta = total - _lastTotalBytes;
+      _lastTotalBytes = total;
+      if (mounted && delta >= 0) {
+        setState(() {
+          _currentKbps = delta / 1024.0;
+        });
+      }
+    });
+  }
+
+  Future<void> _initSessionAndChannels() async {
     final DvripClient client = DvripClient(
-      host: widget.device.host,
-      port: widget.device.tcpPort,
+      host: _device.host,
+      port: _device.tcpPort,
     );
-    final res = await client.loginAndFetchInfo(
-      username: widget.device.username,
-      password: widget.device.password,
+    final Result<DvripSessionInfo> res = await client.loginAndFetchInfo(
+      username: _device.username,
+      password: _device.password,
     );
-    if (res.isSuccess && mounted) {
-      _ptzClient = client;
-    } else {
+    if (!mounted) {
       await client.close();
+      return;
+    }
+
+    if (res is Success<DvripSessionInfo>) {
+      _ptzClient = client;
+      final DvripSessionInfo info = res.value;
+      if (info.channelCount != _device.channelCount ||
+          _device.channels.length != info.channels.length) {
+        final DeviceEntity updated = _device.copyWith(
+          isOnline: true,
+          channelCount: info.channelCount,
+          channels: info.channels,
+          deviceType: info.deviceType,
+          serialNumber: info.serialNumber.isNotEmpty
+              ? info.serialNumber
+              : _device.serialNumber,
+        );
+        await widget.repository.saveDevice(updated);
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _device = updated;
+          if (widget.initialGridCount == null && updated.channelCount > 1) {
+            _gridCount = 4;
+            _previousGridCountBeforeSingle = 4;
+          }
+        });
+      }
+      await _syncVisiblePlayers();
+    } else if (res is Failure<DvripSessionInfo>) {
+      await client.close();
+      setState(() {
+        _channelErrors[_selectedChannel] = res.message;
+      });
     }
   }
 
   List<int> _visibleChannels() {
-    final int total = widget.device.channelCount;
+    final int total = _device.channelCount;
     if (_gridCount == 1) {
       return <int>[_selectedChannel];
     }
@@ -104,27 +162,34 @@ class _MonitorScreenState extends State<MonitorScreen> {
   Future<void> _syncVisiblePlayers() async {
     final Set<int> visible = _visibleChannels().toSet();
 
-    // Pausa/libera canais que saíram da página visível para economizar banda/CPU
+    // Pausa/libera canais que saíram da página visível
     final List<int> toDispose = _players.keys
         .where((int ch) => !visible.contains(ch))
         .toList();
     for (final int ch in toDispose) {
       final Player? p = _players.remove(ch);
       _controllers.remove(ch);
+      final LiveChannelProxy? proxy = _proxies.remove(ch);
+      _openingChannels.remove(ch);
+      await proxy?.stop();
       await p?.dispose();
     }
 
-    // Inicializa players para os canais visíveis
+    // Abre os canais visíveis em paralelo para resposta rápida no mosaico
+    final List<Future<void>> tasks = <Future<void>>[];
     for (final int ch in visible) {
-      if (!_players.containsKey(ch)) {
+      if (!_players.containsKey(ch) && !_openingChannels.contains(ch)) {
         final StreamQuality defaultQuality = _gridCount == 1
             ? StreamQuality.hdMain
             : StreamQuality.sdExtra;
         final StreamQuality quality =
             _channelQualities[ch] ?? defaultQuality;
         _channelQualities[ch] = quality;
-        await _openChannelStream(ch, quality);
+        tasks.add(_openChannelStream(ch, quality));
       }
+    }
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
     }
     await _applyAudioFocus();
     if (mounted) {
@@ -136,27 +201,81 @@ class _MonitorScreenState extends State<MonitorScreen> {
     int channelIndex,
     StreamQuality quality,
   ) async {
+    _openingChannels.add(channelIndex);
+    if (mounted) {
+      setState(() {
+        _channelErrors[channelIndex] = null;
+      });
+    }
+
     try {
+      final LiveChannelProxy? oldProxy = _proxies.remove(channelIndex);
+      await oldProxy?.stop();
+
+      final LiveChannelProxy proxy = LiveChannelProxy();
+      _proxies[channelIndex] = proxy;
+
+      final Result<String> proxyRes = await proxy.start(
+        device: _device,
+        channelIndex: channelIndex,
+        quality: quality,
+      );
+
+      if (!mounted) {
+        await proxy.stop();
+        return;
+      }
+
+      if (proxyRes is Failure<String>) {
+        setState(() {
+          _channelErrors[channelIndex] = proxyRes.message;
+        });
+        return;
+      }
+
       Player? player = _players[channelIndex];
       if (player == null) {
         player = Player(
           configuration: const PlayerConfiguration(
-            bufferSize: 4 * 1024 * 1024,
+            bufferSize: 2 * 1024 * 1024,
           ),
         );
+        // Otimização de baixa latência no libmpv para fluxos H.264/HEVC Annex-B ao vivo
+        final dynamic platformPlayer = player.platform;
+        if (platformPlayer is NativePlayer) {
+          try {
+            await platformPlayer.setProperty('cache', 'no');
+            await platformPlayer.setProperty('untimed', 'yes');
+            await platformPlayer.setProperty(
+              'demuxer-lavf-probesize',
+              '32768',
+            );
+            await platformPlayer.setProperty(
+              'demuxer-lavf-analyzeduration',
+              '0',
+            );
+          } catch (_) {}
+        }
         _players[channelIndex] = player;
         _controllers[channelIndex] = VideoController(player);
       }
-      final String rtspUrl = RtspUrlBuilder.buildLiveUrl(
-        device: widget.device,
-        channelIndex: channelIndex,
-        quality: quality,
-      );
+
       await player.setVolume(
         (!_isMuted && channelIndex == _selectedChannel) ? 100.0 : 0.0,
       );
-      await player.open(Media(rtspUrl), play: true);
-    } catch (_) {}
+      await player.open(Media(proxyRes.dataOrNull!), play: true);
+      if (mounted) {
+        setState(() {});
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _channelErrors[channelIndex] = 'Erro no canal ${channelIndex + 1}: $e';
+        });
+      }
+    } finally {
+      _openingChannels.remove(channelIndex);
+    }
   }
 
   Future<void> _applyAudioFocus() async {
@@ -230,7 +349,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
         final LocalDeviceRepository localRepo =
             widget.repository as LocalDeviceRepository;
         final Result<File> saved = await localRepo.saveSnapshotBytes(
-          deviceName: widget.device.name,
+          deviceName: _device.name,
           channelNumber: _selectedChannel + 1,
           pngBytes: pngBytes,
         );
@@ -275,7 +394,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   @override
   void dispose() {
+    _bitrateTimer?.cancel();
     _ptzClient?.close();
+    for (final LiveChannelProxy proxy in _proxies.values) {
+      proxy.stop();
+    }
+    _proxies.clear();
     for (final Player p in _players.values) {
       p.dispose();
     }
@@ -286,7 +410,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final List<ChannelEntity> channels = widget.device.effectiveChannels;
+    final List<ChannelEntity> channels = _device.effectiveChannels;
     final ChannelEntity activeChannel =
         _selectedChannel < channels.length
             ? channels[_selectedChannel]
@@ -304,7 +428,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
           ? null
           : AppBar(
               title: Text(
-                '${widget.device.name} - ${activeChannel.codeLabel} (${activeChannel.name})',
+                '${_device.name} - ${activeChannel.codeLabel} (${activeChannel.name})',
               ),
               actions: <Widget>[
                 TextButton(
@@ -338,7 +462,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
             ),
       body: Column(
         children: <Widget>[
-          // Barra superior de status de rede (idêntica a activity_monitor.xml)
           if (!_isFullscreen)
             Container(
               width: double.infinity,
@@ -353,7 +476,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'LAN RTSP/DVRIP • ${widget.device.host} • Canal ${activeChannel.displayNumber}/${widget.device.channelCount}',
+                    'DVRIP ${_device.host}:${_device.tcpPort} • '
+                    'Canal ${activeChannel.displayNumber}/${_device.channelCount} • '
+                    '${_currentKbps.toStringAsFixed(1)} KB/s',
                     style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 12,
@@ -361,7 +486,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   ),
                   const Spacer(),
                   if (_gridCount > 1 &&
-                      widget.device.channelCount > _gridCount) ...<Widget>[
+                      _device.channelCount > _gridCount) ...<Widget>[
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
@@ -381,7 +506,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Text(
-                        'Pág ${_currentPage + 1}/${((widget.device.channelCount - 1) ~/ _gridCount) + 1}',
+                        'Pág ${_currentPage + 1}/${((_device.channelCount - 1) ~/ _gridCount) + 1}',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 12,
@@ -398,7 +523,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                         size: 20,
                       ),
                       onPressed: (_currentPage + 1) * _gridCount <
-                              widget.device.channelCount
+                              _device.channelCount
                           ? () {
                               setState(() => _currentPage++);
                               _syncVisiblePlayers();
@@ -410,7 +535,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
               ),
             ),
 
-          // Área de Vídeo Multi-Janela (NewMultiWinLayout 1 / 4 / 9 / 16)
           Expanded(
             flex: _isFullscreen ? 10 : 6,
             child: Stack(
@@ -436,7 +560,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
           ),
 
           if (!_isFullscreen) ...<Widget>[
-            // Barra central de 5 botões (center_menu em activity_monitor.xml)
             Container(
               color: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -483,7 +606,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
             ),
             const Divider(height: 1),
 
-            // Painel Inferior: Grade de Funções XMEye (gv_monitor) ou Console PTZ
             Expanded(
               flex: 4,
               child: _showPtzPanel
@@ -504,7 +626,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
       16 => 4,
       _ => 2,
     };
-    final int startChannel = _gridCount == 1 ? _selectedChannel : _currentPage * _gridCount;
+    final int startChannel =
+        _gridCount == 1 ? _selectedChannel : _currentPage * _gridCount;
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -517,10 +640,11 @@ class _MonitorScreenState extends State<MonitorScreen> {
               child: Row(
                 children: List<Widget>.generate(side, (int col) {
                   final int cellOffset = row * side + col;
-                  final int channelIdx =
-                      _gridCount == 1 ? _selectedChannel : startChannel + cellOffset;
+                  final int channelIdx = _gridCount == 1
+                      ? _selectedChannel
+                      : startChannel + cellOffset;
                   final bool isValidChannel =
-                      channelIdx < widget.device.channelCount;
+                      channelIdx < _device.channelCount;
                   final bool isSelected = channelIdx == _selectedChannel;
 
                   return SizedBox(
@@ -555,6 +679,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
             : null;
     final StreamQuality quality =
         _channelQualities[channelIdx] ?? StreamQuality.sdExtra;
+    final String? errorMsg = _channelErrors[channelIdx];
 
     return GestureDetector(
       onTap: isValidChannel
@@ -582,7 +707,32 @@ class _MonitorScreenState extends State<MonitorScreen> {
             : Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  if (controller != null)
+                  if (errorMsg != null)
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const Icon(
+                              Icons.videocam_off_outlined,
+                              color: Colors.white54,
+                              size: 28,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              errorMsg,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (controller != null)
                     Video(
                       controller: controller,
                       controls: NoVideoControls,
@@ -595,7 +745,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
                         color: XmeyeColors.primary,
                       ),
                     ),
-                  // Overlay com nome do canal e selo HD/SD
                   Positioned(
                     left: 6,
                     top: 6,
@@ -715,7 +864,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => PlaybackScreen(
-                device: widget.device,
+                device: _device,
                 initialChannelIndex: _selectedChannel,
               ),
             ),
@@ -795,7 +944,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
             },
           ),
           const SizedBox(height: 12),
-          // Gaveta de Seleção Rápida de Canais (TR_Channel_Manager)
           const Text(
             'Troca Rápida de Canal:',
             style: TextStyle(
@@ -861,7 +1009,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
-                // D-Pad de 8 direções
                 SizedBox(
                   width: 156,
                   height: 156,
@@ -888,7 +1035,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
                     ],
                   ),
                 ),
-                // Controles Ópticos + Velocidade + Presets
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 320),
                   child: Column(
@@ -1022,4 +1168,3 @@ class _MonitorFuncItem {
     this.isSelected = false,
   });
 }
-

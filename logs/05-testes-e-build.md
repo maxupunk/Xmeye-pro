@@ -27,3 +27,4 @@
 - Comando executado: `C:\Apps\flutter\bin\flutter.bat build windows --release`
 - Artefato gerado:
   - `app\build\windows\x64\runner\Release\xmeye_local_pro.exe` (acompanhado das DLLs nativas de aceleração de vídeo `libmpv-2.dll` / `media_kit_video_plugin.dll`).
+

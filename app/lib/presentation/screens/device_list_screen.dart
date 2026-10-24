@@ -28,6 +28,7 @@ class DeviceListScreen extends StatefulWidget {
 class _DeviceListScreenState extends State<DeviceListScreen> {
   List<DeviceEntity> _devices = <DeviceEntity>[];
   final Set<String> _expandedDeviceIds = <String>{};
+  final Map<String, String> _deviceErrors = <String, String>{};
   String _searchQuery = '';
   bool _isLoading = true;
   bool _isRefreshingStatus = false;
@@ -67,7 +68,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
       final DvripClient client = DvripClient(
         host: d.host,
         port: d.tcpPort,
-        timeout: const Duration(seconds: 3),
+        timeout: const Duration(seconds: 4),
       );
       final Result<DvripSessionInfo> res = await client.loginAndFetchInfo(
         username: d.username,
@@ -91,10 +92,12 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         );
         await widget.repository.saveDevice(updated);
         setState(() {
+          _deviceErrors.remove(d.id);
           _devices[i] = updated;
         });
-      } else {
+      } else if (res is Failure<DvripSessionInfo>) {
         setState(() {
+          _deviceErrors[d.id] = res.message;
           _devices[i] = d.copyWith(isOnline: false);
         });
       }
@@ -162,7 +165,10 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             ),
           ),
         )
-        .then((_) => widget.onSnapshotsChanged?.call());
+        .then((_) {
+          widget.onSnapshotsChanged?.call();
+          _loadSavedDevices();
+        });
   }
 
   void _openPlayback(DeviceEntity device) {
@@ -214,7 +220,6 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
       ),
       body: Column(
         children: <Widget>[
-          // Barra de filtro rápido idêntica ao topo do DeviceListFragment
           Container(
             color: Colors.white,
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -306,6 +311,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   Widget _buildDeviceCard(DeviceEntity device) {
     final bool isExpanded = _expandedDeviceIds.contains(device.id);
     final List<ChannelEntity> channels = device.effectiveChannels;
+    final String? errorMsg = _deviceErrors[device.id];
 
     return Card(
       child: Column(
@@ -366,17 +372,27 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                                     ? XmeyeColors.onlineGreen.withValues(
                                         alpha: 0.15,
                                       )
-                                    : Colors.grey.withValues(alpha: 0.2),
+                                    : errorMsg != null
+                                        ? XmeyeColors.recordRed.withValues(
+                                            alpha: 0.15,
+                                          )
+                                        : Colors.grey.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                device.isOnline ? 'Online' : 'Local',
+                                device.isOnline
+                                    ? 'Online (${device.channelCount} canais)'
+                                    : errorMsg != null
+                                        ? 'Erro de Login'
+                                        : 'Offline',
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
                                   color: device.isOnline
                                       ? const Color(0xFF2B8A3E)
-                                      : XmeyeColors.textSecondary,
+                                      : errorMsg != null
+                                          ? XmeyeColors.recordRed
+                                          : XmeyeColors.textSecondary,
                                 ),
                               ),
                             ),
@@ -384,12 +400,23 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${device.host}:${device.tcpPort}  •  ${device.deviceType} (${device.channelCount} canais)',
+                          '${device.host}:${device.tcpPort}  •  Usuário: ${device.username}  •  ${device.deviceType}',
                           style: const TextStyle(
                             fontSize: 12.5,
                             color: XmeyeColors.textSecondary,
                           ),
                         ),
+                        if (errorMsg != null) ...<Widget>[
+                          const SizedBox(height: 4),
+                          Text(
+                            errorMsg,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: XmeyeColors.recordRed,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -502,4 +529,3 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     );
   }
 }
-

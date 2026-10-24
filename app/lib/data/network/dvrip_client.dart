@@ -38,6 +38,12 @@ class DvripClient {
   String get sessionHex =>
       '0x${_sessionId.toRadixString(16).padLeft(8, '0')}';
 
+  /// Associa este socket de dados a um `SessionID` já autenticado no socket de controle
+  /// (usado pelos comandos `OPMonitor` 1413 e `OPPlayBack` 1424).
+  void attachSession(int existingSessionId) {
+    _sessionId = existingSessionId;
+  }
+
   /// Abre o socket TCP com o NVR/IPC.
   Future<Result<void>> connect() async {
     if (_isConnected && _socket != null) {
@@ -67,6 +73,49 @@ class DvripClient {
     } catch (e) {
       _handleDisconnect();
       return Failure<void>('Falha ao conectar em $host:$port ($e)', e);
+    }
+  }
+
+  /// Autenticaapenas a sessão de controle (`msg_id = 1000 -> 1001`) sem consultar `ChannelTitle`.
+  Future<Result<int>> loginSessionOnly({
+    required String username,
+    required String password,
+  }) async {
+    final Result<void> connRes = await connect();
+    if (connRes is Failure<void>) {
+      return Failure<int>(connRes.message, connRes.cause);
+    }
+    try {
+      final String hashedPassword = DvripCryptoUtils.sofiaMd5(password);
+      final Map<String, dynamic> loginBody = <String, dynamic>{
+        'EncryptType': 'MD5',
+        'LoginType': 'DVRIP-Web',
+        'PassWord': hashedPassword,
+        'UserName': username,
+      };
+      final Result<DvripPacket> loginResp = await sendAndWait(
+        messageId: 1000,
+        expectedResponseIds: const <int>{1001},
+        body: loginBody,
+      );
+      if (loginResp is Failure<DvripPacket>) {
+        return Failure<int>(loginResp.message, loginResp.cause);
+      }
+      final Map<String, dynamic>? json =
+          DvripCryptoUtils.tryParseJsonMap(loginResp.dataOrNull!.payload);
+      if (json == null) {
+        return const Failure<int>('Resposta de login inválida do NVR.');
+      }
+      final int ret = json['Ret'] is int ? json['Ret'] as int : 0;
+      if (ret != 100) {
+        return Failure<int>(_describeLoginError(ret));
+      }
+      _sessionId =
+          _parseHexInt(json['SessionID']) ?? loginResp.dataOrNull!.sessionId;
+      _startKeepAliveTimer();
+      return Success<int>(_sessionId);
+    } catch (e) {
+      return Failure<int>('Erro durante login DVRIP: $e', e);
     }
   }
 
@@ -107,26 +156,22 @@ class DvripClient {
       }
 
       final int ret = json['Ret'] is int ? json['Ret'] as int : 0;
-      if (ret != 100 && ret != 205) {
-        return Failure<DvripSessionInfo>(
-          'Autenticação recusada pelo NVR (código Ret=$ret). Verifique usuário e senha.',
-        );
+      if (ret != 100) {
+        return Failure<DvripSessionInfo>(_describeLoginError(ret));
       }
 
-      _sessionId = _parseHexInt(json['SessionID']) ?? loginResp.dataOrNull!.sessionId;
-      final int channelNum =
-          json['ChannelNum'] is int ? json['ChannelNum'] as int : 1;
-      final int extraChannel =
-          json['ExtraChannel'] is int ? json['ExtraChannel'] as int : 0;
-      final int totalChannels =
-          (channelNum + extraChannel) > 0 ? (channelNum + extraChannel) : 1;
-      final String deviceType =
-          json['DeviceType'] is String ? json['DeviceType'] as String : 'NVR';
+      _sessionId =
+          _parseHexInt(json['SessionID']) ?? loginResp.dataOrNull!.sessionId;
+      int channelNum =
+          json['ChannelNum'] is int ? json['ChannelNum'] as int : 0;
+      final String rawDeviceType =
+          (json['DeviceType'] ?? json['DeviceType '] ?? 'NVR')
+              .toString()
+              .trim();
 
-      // Inicia keep-alive periódico
       _startKeepAliveTimer();
 
-      // Consulta SystemInfo (1020 -> 1021) para obter SerialNo se disponível
+      // Consulta SystemInfo (1020 -> 1021) para obter SerialNo e DigChannel/VideoInChannel
       String serialNumber = '';
       final Result<DvripPacket> sysResp = await sendAndWait(
         messageId: 1020,
@@ -140,21 +185,33 @@ class DvripClient {
         final Map<String, dynamic>? sysJson =
             DvripCryptoUtils.tryParseJsonMap(sysResp.value.payload);
         final Object? sysInfoObj = sysJson?['SystemInfo'];
-        if (sysInfoObj is Map<String, dynamic> &&
-            sysInfoObj['SerialNo'] is String) {
-          serialNumber = sysInfoObj['SerialNo'] as String;
+        if (sysInfoObj is Map<String, dynamic>) {
+          if (sysInfoObj['SerialNo'] is String) {
+            serialNumber = sysInfoObj['SerialNo'] as String;
+          }
+          final int digCh = sysInfoObj['DigChannel'] is int
+              ? sysInfoObj['DigChannel'] as int
+              : 0;
+          final int vidCh = sysInfoObj['VideoInChannel'] is int
+              ? sysInfoObj['VideoInChannel'] as int
+              : 0;
+          if (channelNum <= 0 && (digCh + vidCh) > 0) {
+            channelNum = digCh + vidCh;
+          }
         }
       }
 
+      final int effectiveFallback = channelNum > 0 ? channelNum : 1;
+
       // Consulta ChannelTitle (1048 -> 1049)
       final List<ChannelEntity> channels =
-          await _fetchChannelTitles(totalChannels);
+          await _fetchChannelTitles(effectiveFallback);
 
       return Success<DvripSessionInfo>(
         DvripSessionInfo(
           sessionId: _sessionId,
           channelCount: channels.length,
-          deviceType: deviceType,
+          deviceType: rawDeviceType.isEmpty ? 'NVR' : rawDeviceType,
           serialNumber: serialNumber,
           channels: channels,
         ),
@@ -162,6 +219,17 @@ class DvripClient {
     } catch (e) {
       return Failure<DvripSessionInfo>('Erro durante login DVRIP: $e', e);
     }
+  }
+
+  static String _describeLoginError(int ret) {
+    return switch (ret) {
+      201 => 'Acesso negado pelo NVR (Ret=201).',
+      202 => 'Usuário já conectado no limite máximo (Ret=202).',
+      204 => 'Usuário não existe no NVR (Ret=204). Verifique o nome de usuário.',
+      205 => 'Senha incorreta ou usuário inválido (Ret=205). Verifique as credenciais.',
+      206 => 'Conta temporariamente bloqueada no NVR por tentativas inválidas (Ret=206).',
+      _ => 'Autenticação recusada pelo NVR (código Ret=$ret). Verifique usuário e senha.',
+    };
   }
 
   Future<List<ChannelEntity>> _fetchChannelTitles(int fallbackCount) async {
@@ -409,9 +477,7 @@ class DvripClient {
             'SessionID': sessionHex,
           },
         );
-      } catch (_) {
-        // Silencia falha transitória de keep-alive
-      }
+      } catch (_) {}
     });
   }
 
@@ -450,4 +516,3 @@ class DvripClient {
     _socket = null;
   }
 }
-
