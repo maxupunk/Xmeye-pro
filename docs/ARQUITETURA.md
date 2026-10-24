@@ -71,3 +71,4 @@ Diferente de arquiteturas modernas baseadas em `Future`/`Stream`, o `FunSDK` uti
 | `com.lib.sdk.bean.*` | Não ofuscado (serialização JSON/Gson) | Beans do protocolo JSON DVRIP (`OPPTZControlBean`, `PtzCtrlInfoBean`, `SystemInfoBean`, `ChannelTitleBean`, `JsonConfig`) |
 | `com.lib.sdk.struct.*` | Não ofuscado (reflexão JNI por prefixo `st_N_`) | Structs binárias mapeadas byte-a-byte com C (`SDK_ConfigNetCommonV2`, `H264_DVR_FILE_DATA`, `H264_DVR_FINDINFO`) |
 | `p000a` .. `p1248z5` | Alta (R8/ProGuard) | Managers de sessão, repositórios locais SQLite, adapters, presenters e SDKs de anúncios |
+

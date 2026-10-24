@@ -44,3 +44,4 @@ A análise do `AndroidManifest.xml`, das 34.860 classes Java e das bibliotecas n
 | **Modal de Termos ao Abrir Modo Local** | Exibe toda vez por erro em `LoginPageActivity.m25666oa` | **Eliminado — Abre direto na Lista de Dispositivos Local** |
 | **Plataformas Suportadas** | Apenas Android | **Windows Desktop (64-bit nativo) + Android** |
 | **Dependência do Monolito `libFunSDK.so`** | Obrigatória (35,6 MB fechado) | **Zero — Protocolo DVRIP + Demuxer H.264 + RTSP implementados de forma limpa em Dart puro + `media_kit` (FFmpeg/libmpv)** |
+

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import '../../core/utils/result.dart';
 import '../../domain/entities/device_entity.dart';
 import '../protocol/dvrip_packet.dart';
+import '../protocol/mpeg_ts_muxer.dart';
 import '../protocol/xiongmai_demuxer.dart';
 import 'dvrip_client.dart';
 
@@ -112,7 +113,8 @@ class LiveChannelProxy {
 
       final XiongmaiDemuxer demuxer = XiongmaiDemuxer();
       final Completer<String> firstVideoFrameCompleter = Completer<String>();
-      final BytesBuilder bootstrapVideo = BytesBuilder(copy: false);
+      MpegTsMuxer? tsMuxer;
+      final BytesBuilder initialTsBuffer = BytesBuilder(copy: false);
 
       _dataSub = data.packetStream.listen(
         (DvripPacket pkt) {
@@ -125,26 +127,50 @@ class LiveChannelProxy {
             return;
           }
 
-          if (!firstVideoFrameCompleter.isCompleted) {
-            bootstrapVideo.add(cleanVideo);
-            _initialBuffer = bootstrapVideo.takeBytes();
-            firstVideoFrameCompleter.complete(demuxer.detectedCodec);
-          } else if (_activeResponses.isEmpty) {
-            // Acumula os quadros iniciais até o player HTTP conectar
-            if (_initialBuffer.length < 512 * 1024) {
-              final BytesBuilder b = BytesBuilder(copy: false)
-                ..add(_initialBuffer)
-                ..add(cleanVideo);
-              _initialBuffer = b.takeBytes();
+          if (tsMuxer == null) {
+            final bool isHevc = demuxer.detectedCodec == 'hevc';
+            tsMuxer = MpegTsMuxer(isHevc: isHevc);
+            initialTsBuffer.add(tsMuxer!.generatePat());
+            initialTsBuffer.add(tsMuxer!.generatePmt());
+            initialTsBuffer.add(tsMuxer!.muxFrame(cleanVideo));
+            _initialBuffer = initialTsBuffer.takeBytes();
+            if (!firstVideoFrameCompleter.isCompleted) {
+              firstVideoFrameCompleter.complete(demuxer.detectedCodec);
             }
-          }
+          } else {
+            final bool isIFrame = cleanVideo.length > 4 &&
+                (demuxer.detectedCodec == 'hevc'
+                    ? ((cleanVideo[4] >> 1) & 0x3F) >= 16 &&
+                        ((cleanVideo[4] >> 1) & 0x3F) <= 21
+                    : (cleanVideo[4] & 0x1F) == 7 ||
+                        (cleanVideo[4] & 0x1F) == 5);
 
-          for (final HttpResponse resp
-              in List<HttpResponse>.from(_activeResponses)) {
-            try {
-              resp.add(cleanVideo);
-            } catch (_) {
-              _activeResponses.remove(resp);
+            final BytesBuilder frameTs = BytesBuilder(copy: false);
+            if (isIFrame) {
+              frameTs.add(tsMuxer!.generatePat());
+              frameTs.add(tsMuxer!.generatePmt());
+            }
+            frameTs.add(tsMuxer!.muxFrame(cleanVideo));
+            final Uint8List tsPackets = frameTs.takeBytes();
+
+            if (_activeResponses.isEmpty) {
+              if (isIFrame) {
+                _initialBuffer = tsPackets;
+              } else if (_initialBuffer.length < 512 * 1024) {
+                final BytesBuilder b = BytesBuilder(copy: false)
+                  ..add(_initialBuffer)
+                  ..add(tsPackets);
+                _initialBuffer = b.takeBytes();
+              }
+            }
+
+            for (final HttpResponse resp
+                in List<HttpResponse>.from(_activeResponses)) {
+              try {
+                resp.add(tsPackets);
+              } catch (_) {
+                _activeResponses.remove(resp);
+              }
             }
           }
         },
@@ -174,7 +200,7 @@ class LiveChannelProxy {
       );
 
       // Aguarda o primeiro I-frame para identificar o codec exato (H.264 vs HEVC)
-      final String codec = await firstVideoFrameCompleter.future.timeout(
+      await firstVideoFrameCompleter.future.timeout(
         const Duration(milliseconds: 2800),
       );
 
@@ -185,7 +211,14 @@ class LiveChannelProxy {
       server.listen((HttpRequest request) {
         request.response.bufferOutput = false;
         request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+            ContentType('video', 'mp2t');
+
+        if (tsMuxer != null) {
+          try {
+            request.response.add(tsMuxer!.generatePat());
+            request.response.add(tsMuxer!.generatePmt());
+          } catch (_) {}
+        }
 
         if (_initialBuffer.isNotEmpty) {
           try {
@@ -198,9 +231,8 @@ class LiveChannelProxy {
         });
       });
 
-      final String ext = codec == 'hevc' ? 'hevc' : 'h264';
       return Success<String>(
-        'http://127.0.0.1:${server.port}/live_ch${channelIndex + 1}.$ext',
+        'http://127.0.0.1:${server.port}/live_ch${channelIndex + 1}.ts',
       );
     } on TimeoutException {
       await stop();
@@ -316,7 +348,8 @@ class PlaybackProxyServer {
 
       final XiongmaiDemuxer demuxer = XiongmaiDemuxer();
       final Completer<String> firstFrameCompleter = Completer<String>();
-      final BytesBuilder bootstrap = BytesBuilder(copy: false);
+      MpegTsMuxer? tsMuxer;
+      final BytesBuilder initialTsBuffer = BytesBuilder(copy: false);
 
       _dataSub = data.packetStream.listen(
         (DvripPacket pkt) {
@@ -326,24 +359,51 @@ class PlaybackProxyServer {
             if (cleanVideo.isEmpty) {
               return;
             }
-            if (!firstFrameCompleter.isCompleted) {
-              bootstrap.add(cleanVideo);
-              _initialBuffer = bootstrap.takeBytes();
-              firstFrameCompleter.complete(demuxer.detectedCodec);
-            } else if (_activeResponses.isEmpty &&
-                _initialBuffer.length < 512 * 1024) {
-              final BytesBuilder b = BytesBuilder(copy: false)
-                ..add(_initialBuffer)
-                ..add(cleanVideo);
-              _initialBuffer = b.takeBytes();
-            }
 
-            for (final HttpResponse resp
-                in List<HttpResponse>.from(_activeResponses)) {
-              try {
-                resp.add(cleanVideo);
-              } catch (_) {
-                _activeResponses.remove(resp);
+            if (tsMuxer == null) {
+              final bool isHevc = demuxer.detectedCodec == 'hevc';
+              tsMuxer = MpegTsMuxer(isHevc: isHevc);
+              initialTsBuffer.add(tsMuxer!.generatePat());
+              initialTsBuffer.add(tsMuxer!.generatePmt());
+              initialTsBuffer.add(tsMuxer!.muxFrame(cleanVideo));
+              _initialBuffer = initialTsBuffer.takeBytes();
+              if (!firstFrameCompleter.isCompleted) {
+                firstFrameCompleter.complete(demuxer.detectedCodec);
+              }
+            } else {
+              final bool isIFrame = cleanVideo.length > 4 &&
+                  (demuxer.detectedCodec == 'hevc'
+                      ? ((cleanVideo[4] >> 1) & 0x3F) >= 16 &&
+                          ((cleanVideo[4] >> 1) & 0x3F) <= 21
+                      : (cleanVideo[4] & 0x1F) == 7 ||
+                          (cleanVideo[4] & 0x1F) == 5);
+
+              final BytesBuilder frameTs = BytesBuilder(copy: false);
+              if (isIFrame) {
+                frameTs.add(tsMuxer!.generatePat());
+                frameTs.add(tsMuxer!.generatePmt());
+              }
+              frameTs.add(tsMuxer!.muxFrame(cleanVideo));
+              final Uint8List tsPackets = frameTs.takeBytes();
+
+              if (_activeResponses.isEmpty) {
+                if (isIFrame) {
+                  _initialBuffer = tsPackets;
+                } else if (_initialBuffer.length < 512 * 1024) {
+                  final BytesBuilder b = BytesBuilder(copy: false)
+                    ..add(_initialBuffer)
+                    ..add(tsPackets);
+                  _initialBuffer = b.takeBytes();
+                }
+              }
+
+              for (final HttpResponse resp
+                  in List<HttpResponse>.from(_activeResponses)) {
+                try {
+                  resp.add(tsPackets);
+                } catch (_) {
+                  _activeResponses.remove(resp);
+                }
               }
             }
           }
@@ -379,7 +439,7 @@ class PlaybackProxyServer {
 
       await ctrl.sendJson(messageId: 1420, body: startBody);
 
-      final String codec = await firstFrameCompleter.future.timeout(
+      await firstFrameCompleter.future.timeout(
         const Duration(seconds: 4),
       );
 
@@ -390,7 +450,15 @@ class PlaybackProxyServer {
       server.listen((HttpRequest request) {
         request.response.bufferOutput = false;
         request.response.headers.contentType =
-            ContentType('application', 'octet-stream');
+            ContentType('video', 'mp2t');
+
+        if (tsMuxer != null) {
+          try {
+            request.response.add(tsMuxer!.generatePat());
+            request.response.add(tsMuxer!.generatePmt());
+          } catch (_) {}
+        }
+
         if (_initialBuffer.isNotEmpty) {
           try {
             request.response.add(_initialBuffer);
@@ -402,8 +470,7 @@ class PlaybackProxyServer {
         });
       });
 
-      final String ext = codec == 'hevc' ? 'hevc' : 'h264';
-      return Success<String>('http://127.0.0.1:${server.port}/playback.$ext');
+      return Success<String>('http://127.0.0.1:${server.port}/playback.ts');
     } catch (e) {
       await stop();
       return Failure<String>(

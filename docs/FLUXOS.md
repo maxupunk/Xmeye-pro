@@ -113,3 +113,4 @@ sequenceDiagram
         Proxy-->>UI: Entrega stream H.264 Annex-B limpo ao player MediaKit
     end
 ```
+

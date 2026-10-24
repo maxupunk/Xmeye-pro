@@ -45,3 +45,4 @@ Na inicialização da aplicação (`static {}`), o `FunSDK` carrega três biblio
 | `CALENDAR_MONTH_REQ` | `1446` (`0x05A6`) | `"OPCalendar"` | Máscara de bits dos dias do mês que possuem gravação |
 | `OPMACHINE` | `1450` (`0x05AA`) | `"OPMachine"` | Reboot / Shutdown do dispositivo |
 | `SYSTEM_TIME_REQ` | `1452` (`0x05AC`) | `"OPTimeQuery"` / `"OPTimeSetting"` | Consulta ou ajuste do relógio interno do NVR |
+

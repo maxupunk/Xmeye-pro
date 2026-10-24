@@ -59,3 +59,4 @@ C:\Apps\flutter\bin\flutter.bat build windows --release
 ```
 O executável final para Windows fica disponível em:
 `app\build\windows\x64\runner\Release\xmeye_local_pro.exe`
+

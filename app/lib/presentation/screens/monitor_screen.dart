@@ -175,8 +175,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
       await p?.dispose();
     }
 
-    // Abre os canais visíveis em paralelo para resposta rápida no mosaico
-    final List<Future<void>> tasks = <Future<void>>[];
+    // Abre os canais visíveis de forma independente e assíncrona para resposta instantânea
     for (final int ch in visible) {
       if (!_players.containsKey(ch) && !_openingChannels.contains(ch)) {
         final StreamQuality defaultQuality = _gridCount == 1
@@ -185,11 +184,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
         final StreamQuality quality =
             _channelQualities[ch] ?? defaultQuality;
         _channelQualities[ch] = quality;
-        tasks.add(_openChannelStream(ch, quality));
+        unawaited(_openChannelStream(ch, quality));
       }
-    }
-    if (tasks.isNotEmpty) {
-      await Future.wait(tasks);
     }
     await _applyAudioFocus();
     if (mounted) {
@@ -240,20 +236,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
             bufferSize: 2 * 1024 * 1024,
           ),
         );
-        // Otimização de baixa latência no libmpv para fluxos H.264/HEVC Annex-B ao vivo
+        // Otimização de baixa latência no libmpv para fluxos MPEG-TS ao vivo
         final dynamic platformPlayer = player.platform;
         if (platformPlayer is NativePlayer) {
           try {
             await platformPlayer.setProperty('cache', 'no');
             await platformPlayer.setProperty('untimed', 'yes');
-            await platformPlayer.setProperty(
-              'demuxer-lavf-probesize',
-              '32768',
-            );
-            await platformPlayer.setProperty(
-              'demuxer-lavf-analyzeduration',
-              '0',
-            );
           } catch (_) {}
         }
         _players[channelIndex] = player;

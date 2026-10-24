@@ -108,3 +108,4 @@ flowchart LR
 | `online_color` | `#33ACFF` | Indicador de dispositivo online e borda de canal selecionado |
 | `record_red` | `#FE5353` | Indicador de gravação ativa / alerta |
 | `title_bg` | `#FFFFFF` | Barra superior (AppBar) com texto `#141414` |
+

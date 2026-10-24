@@ -274,3 +274,4 @@ rtsp://<IP>:554/user=<USUARIO>&password=<SENHA>&channel=<1..N>&stream=<0|1>.sdp?
 - `stream`:
   - `0`: **Main Stream (HD — 1080p/4MP/4K)**
   - `1`: **Extra Stream (SD — D1/CIF para mosaico multi-tela de baixo uso de CPU/rede)**
+

@@ -36,3 +36,4 @@ A inspeção binária de símbolos e strings da `libFunSDK.so` revelou:
   3. **OpenSSL 1.1.x embutido:** Strings `OPENSSL_init_ssl`, `OPENSSL_cipher`, `AES_ECB_128`, `AES_CBC_128`.
   4. **FFmpeg / libavcodec embutido:** Decodificador H.264 (`h264`), H.265/HEVC (`hevc`) e áudio G.711A (`pcm_alaw`) / AAC, mais demuxer de quadros proprietários `00 00 01 FC/FD/FA/F9`.
   5. **P2P Cloud (XTSC / Nabto):** Usado apenas para acesso remoto via nuvem por Serial Number, completamente desnecessário quando operamos em rede local (LAN).
+

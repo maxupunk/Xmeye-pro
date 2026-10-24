@@ -77,7 +77,7 @@ void main() {
         quality: StreamQuality.sdExtra,
       );
       expect(urlH264.isSuccess, isTrue, reason: urlH264.errorOrNull);
-      expect(urlH264.dataOrNull, endsWith('.h264'));
+      expect(urlH264.dataOrNull, endsWith('.ts'));
       expect(proxyH264.bytesReceived, greaterThan(1000));
       await proxyH264.stop();
 
@@ -88,7 +88,7 @@ void main() {
         quality: StreamQuality.sdExtra,
       );
       expect(urlHevc.isSuccess, isTrue, reason: urlHevc.errorOrNull);
-      expect(urlHevc.dataOrNull, endsWith('.hevc'));
+      expect(urlHevc.dataOrNull, endsWith('.ts'));
       expect(proxyHevc.bytesReceived, greaterThan(1000));
       await proxyHevc.stop();
     },

@@ -35,3 +35,4 @@
 | **Flutter SDK** | `3.47.8` (Dart `3.13.7`) | `C:\Apps\flutter\bin\flutter.bat` | Construção da aplicação multiplataforma (Windows Desktop + Android) |
 | **Visual Studio Build Tools** | `2022 (17.x)` | `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` | Compilador C++ MSVC para o executável nativo Windows Desktop |
 | **Git** | `2.45.2.windows.1` | `C:\Program Files\Git\cmd\git.exe` | Controle de versão por etapa |
+

@@ -32,3 +32,4 @@ Mapeamento das principais classes do APK `com.mobile.myeye.pro` (incluindo pacot
 | `com.lib.sdk.struct.SDK_ConfigNetCommonV2` | `SDK_ConfigNetCommonV2` | Struct binária/JSON retornada na busca LAN (`HostIP`, `Submask`, `Gateway`, `HttpPort`, `TCPPort`, `SSLPort`, `UDPPort`, `MaxConn`, `MonMode`, `sMac`, `HostName`, `DeviceType`) |
 | `com.lib.sdk.struct.H264_DVR_FINDINFO` | `H264_DVR_FINDINFO` | Parâmetros de busca de arquivos de gravação no NVR |
 | `com.lib.sdk.struct.H264_DVR_FILE_DATA` | `H264_DVR_FILE_DATA` | Metadados de um segmento de gravação retornado pelo NVR |
+
