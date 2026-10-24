@@ -1,0 +1,9 @@
+tools/
+work/
+decompiled/
+*.apk
+*.xapk
+*.zip
+# segredos locais de teste (nunca versionar)
+**/test_device.local.json
+.env*
