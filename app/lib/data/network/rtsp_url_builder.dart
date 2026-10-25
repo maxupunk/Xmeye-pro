@@ -113,8 +113,10 @@ class LiveChannelProxy {
 
       final XiongmaiDemuxer demuxer = XiongmaiDemuxer();
       final Completer<String> firstVideoFrameCompleter = Completer<String>();
+      final Stopwatch streamStopwatch = Stopwatch()..start();
       MpegTsMuxer? tsMuxer;
-      final BytesBuilder initialTsBuffer = BytesBuilder(copy: false);
+      int lastPts = 90000;
+      Uint8List? latestKeyframeTs;
 
       _dataSub = data.packetStream.listen(
         (DvripPacket pkt) {
@@ -122,54 +124,74 @@ class LiveChannelProxy {
             return;
           }
           _bytesReceived += pkt.payload.length;
-          final Uint8List cleanVideo = demuxer.extractAnnexBVideo(pkt.payload);
-          if (cleanVideo.isEmpty) {
+          final List<XiongmaiFrame> frames = demuxer.pushChunk(pkt.payload);
+          if (frames.isEmpty) {
             return;
           }
 
-          if (tsMuxer == null) {
-            final bool isHevc = demuxer.detectedCodec == 'hevc';
-            tsMuxer = MpegTsMuxer(isHevc: isHevc);
-            initialTsBuffer.add(tsMuxer!.generatePat());
-            initialTsBuffer.add(tsMuxer!.generatePmt());
-            initialTsBuffer.add(tsMuxer!.muxFrame(cleanVideo));
-            _initialBuffer = initialTsBuffer.takeBytes();
-            if (!firstVideoFrameCompleter.isCompleted) {
-              firstVideoFrameCompleter.complete(demuxer.detectedCodec);
+          for (final XiongmaiFrame frame in frames) {
+            if (!frame.isVideo || frame.data.isEmpty) {
+              continue;
             }
-          } else {
-            final bool isIFrame = cleanVideo.length > 4 &&
-                (demuxer.detectedCodec == 'hevc'
-                    ? ((cleanVideo[4] >> 1) & 0x3F) >= 16 &&
-                        ((cleanVideo[4] >> 1) & 0x3F) <= 21
-                    : (cleanVideo[4] & 0x1F) == 7 ||
-                        (cleanVideo[4] & 0x1F) == 5);
+
+            final Uint8List frameData = frame.data;
+            final int sc = frameData.length > 4 && frameData[2] == 0x01
+                ? 3
+                : (frameData.length > 4 && frameData[3] == 0x01 ? 4 : 0);
+            final int nalByte =
+                sc > 0 && frameData.length > sc ? frameData[sc] : 0;
+            final bool isIFrame = frame.type == XiongmaiFrameType.videoIFrame ||
+                (sc > 0 &&
+                    (demuxer.detectedCodec == 'hevc'
+                        ? (((nalByte >> 1) & 0x3F) >= 16 &&
+                                ((nalByte >> 1) & 0x3F) <= 21) ||
+                            (((nalByte >> 1) & 0x3F) >= 32 &&
+                                ((nalByte >> 1) & 0x3F) <= 34)
+                        : (nalByte & 0x1F) == 7 || (nalByte & 0x1F) == 5));
+
+            if (tsMuxer == null) {
+              final bool isHevc = demuxer.detectedCodec == 'hevc';
+              tsMuxer = MpegTsMuxer(isHevc: isHevc);
+            }
+
+            final int elapsedMs = streamStopwatch.elapsedMilliseconds;
+            int currentPts = 90000 + (elapsedMs * 90);
+            if (currentPts <= lastPts) {
+              currentPts = lastPts + 90;
+            }
+            lastPts = currentPts;
 
             final BytesBuilder frameTs = BytesBuilder(copy: false);
             if (isIFrame) {
               frameTs.add(tsMuxer!.generatePat());
               frameTs.add(tsMuxer!.generatePmt());
             }
-            frameTs.add(tsMuxer!.muxFrame(cleanVideo));
+            frameTs.add(tsMuxer!.muxFrame(
+              frameData,
+              pts: currentPts,
+              isIFrame: isIFrame,
+            ));
             final Uint8List tsPackets = frameTs.takeBytes();
 
-            if (_activeResponses.isEmpty) {
-              if (isIFrame) {
-                _initialBuffer = tsPackets;
-              } else if (_initialBuffer.length < 512 * 1024) {
-                final BytesBuilder b = BytesBuilder(copy: false)
-                  ..add(_initialBuffer)
-                  ..add(tsPackets);
-                _initialBuffer = b.takeBytes();
+            if (isIFrame) {
+              latestKeyframeTs = tsPackets;
+              if (!firstVideoFrameCompleter.isCompleted) {
+                firstVideoFrameCompleter.complete(demuxer.detectedCodec);
               }
             }
 
-            for (final HttpResponse resp
-                in List<HttpResponse>.from(_activeResponses)) {
-              try {
-                resp.add(tsPackets);
-              } catch (_) {
-                _activeResponses.remove(resp);
+            if (_activeResponses.isEmpty) {
+              if (latestKeyframeTs != null) {
+                _initialBuffer = latestKeyframeTs!;
+              }
+            } else {
+              for (final HttpResponse resp
+                  in List<HttpResponse>.from(_activeResponses)) {
+                try {
+                  resp.add(tsPackets);
+                } catch (_) {
+                  _activeResponses.remove(resp);
+                }
               }
             }
           }
@@ -199,9 +221,9 @@ class LiveChannelProxy {
         },
       );
 
-      // Aguarda o primeiro I-frame para identificar o codec exato (H.264 vs HEVC)
+      // Aguarda o primeiro I-frame para identificar o codec exato (GOP de HD pode levar até 4s)
       await firstVideoFrameCompleter.future.timeout(
-        const Duration(milliseconds: 2800),
+        const Duration(milliseconds: 5000),
       );
 
       final HttpServer server =
@@ -277,10 +299,11 @@ class PlaybackProxyServer {
   Uint8List _initialBuffer = Uint8List(0);
 
   /// Inicia um servidor local para reproduzir o segmento `segment` do `device`
-  /// e retorna a URL HTTP local (`http://127.0.0.1:<port>/playback.<h264|hevc>`).
+  /// e retorna a URL HTTP local (`http://127.0.0.1:<port>/playback.ts`).
   Future<Result<String>> startSegmentProxy({
     required DeviceEntity device,
     required RecordingSegment segment,
+    DateTime? startFromTime,
   }) async {
     await stop();
 
@@ -315,7 +338,13 @@ class PlaybackProxyServer {
       _ctrlClient = ctrl;
       _dataClient = data;
 
-      final String startStr = _formatDvrTime(segment.beginTime);
+      final DateTime effectiveStart = startFromTime != null &&
+              startFromTime.isAfter(segment.beginTime) &&
+              startFromTime.isBefore(segment.endTime)
+          ? startFromTime
+          : segment.beginTime;
+
+      final String startStr = _formatDvrTime(effectiveStart);
       final String endStr = _formatDvrTime(segment.endTime);
 
       final Map<String, dynamic> claimBody = <String, dynamic>{
@@ -348,61 +377,82 @@ class PlaybackProxyServer {
 
       final XiongmaiDemuxer demuxer = XiongmaiDemuxer();
       final Completer<String> firstFrameCompleter = Completer<String>();
+      final Stopwatch playbackStopwatch = Stopwatch()..start();
       MpegTsMuxer? tsMuxer;
-      final BytesBuilder initialTsBuffer = BytesBuilder(copy: false);
+      int lastPts = 90000;
+      Uint8List? latestKeyframeTs;
 
       _dataSub = data.packetStream.listen(
         (DvripPacket pkt) {
           if (pkt.messageId == 1422) {
-            final Uint8List cleanVideo =
-                demuxer.extractAnnexBVideo(pkt.payload);
-            if (cleanVideo.isEmpty) {
+            final List<XiongmaiFrame> frames = demuxer.pushChunk(pkt.payload);
+            if (frames.isEmpty) {
               return;
             }
 
-            if (tsMuxer == null) {
-              final bool isHevc = demuxer.detectedCodec == 'hevc';
-              tsMuxer = MpegTsMuxer(isHevc: isHevc);
-              initialTsBuffer.add(tsMuxer!.generatePat());
-              initialTsBuffer.add(tsMuxer!.generatePmt());
-              initialTsBuffer.add(tsMuxer!.muxFrame(cleanVideo));
-              _initialBuffer = initialTsBuffer.takeBytes();
-              if (!firstFrameCompleter.isCompleted) {
-                firstFrameCompleter.complete(demuxer.detectedCodec);
+            for (final XiongmaiFrame frame in frames) {
+              if (!frame.isVideo || frame.data.isEmpty) {
+                continue;
               }
-            } else {
-              final bool isIFrame = cleanVideo.length > 4 &&
-                  (demuxer.detectedCodec == 'hevc'
-                      ? ((cleanVideo[4] >> 1) & 0x3F) >= 16 &&
-                          ((cleanVideo[4] >> 1) & 0x3F) <= 21
-                      : (cleanVideo[4] & 0x1F) == 7 ||
-                          (cleanVideo[4] & 0x1F) == 5);
+
+              final Uint8List frameData = frame.data;
+              final int sc = frameData.length > 4 && frameData[2] == 0x01
+                  ? 3
+                  : (frameData.length > 4 && frameData[3] == 0x01 ? 4 : 0);
+              final int nalByte =
+                  sc > 0 && frameData.length > sc ? frameData[sc] : 0;
+              final bool isIFrame = frame.type == XiongmaiFrameType.videoIFrame ||
+                  (sc > 0 &&
+                      (demuxer.detectedCodec == 'hevc'
+                          ? (((nalByte >> 1) & 0x3F) >= 16 &&
+                                  ((nalByte >> 1) & 0x3F) <= 21) ||
+                              (((nalByte >> 1) & 0x3F) >= 32 &&
+                                  ((nalByte >> 1) & 0x3F) <= 34)
+                          : (nalByte & 0x1F) == 7 || (nalByte & 0x1F) == 5));
+
+              if (tsMuxer == null) {
+                final bool isHevc = demuxer.detectedCodec == 'hevc';
+                tsMuxer = MpegTsMuxer(isHevc: isHevc);
+              }
+
+              final int elapsedMs = playbackStopwatch.elapsedMilliseconds;
+              int currentPts = 90000 + (elapsedMs * 90);
+              if (currentPts <= lastPts) {
+                currentPts = lastPts + 90;
+              }
+              lastPts = currentPts;
 
               final BytesBuilder frameTs = BytesBuilder(copy: false);
               if (isIFrame) {
                 frameTs.add(tsMuxer!.generatePat());
                 frameTs.add(tsMuxer!.generatePmt());
               }
-              frameTs.add(tsMuxer!.muxFrame(cleanVideo));
+              frameTs.add(tsMuxer!.muxFrame(
+                frameData,
+                pts: currentPts,
+                isIFrame: isIFrame,
+              ));
               final Uint8List tsPackets = frameTs.takeBytes();
 
-              if (_activeResponses.isEmpty) {
-                if (isIFrame) {
-                  _initialBuffer = tsPackets;
-                } else if (_initialBuffer.length < 512 * 1024) {
-                  final BytesBuilder b = BytesBuilder(copy: false)
-                    ..add(_initialBuffer)
-                    ..add(tsPackets);
-                  _initialBuffer = b.takeBytes();
-                }
+              if (isIFrame) {
+                latestKeyframeTs = tsPackets;
+              }
+              if (!firstFrameCompleter.isCompleted) {
+                firstFrameCompleter.complete(demuxer.detectedCodec);
               }
 
-              for (final HttpResponse resp
-                  in List<HttpResponse>.from(_activeResponses)) {
-                try {
-                  resp.add(tsPackets);
-                } catch (_) {
-                  _activeResponses.remove(resp);
+              if (_activeResponses.isEmpty) {
+                if (latestKeyframeTs != null) {
+                  _initialBuffer = latestKeyframeTs!;
+                }
+              } else {
+                for (final HttpResponse resp
+                    in List<HttpResponse>.from(_activeResponses)) {
+                  try {
+                    resp.add(tsPackets);
+                  } catch (_) {
+                    _activeResponses.remove(resp);
+                  }
                 }
               }
             }
@@ -417,30 +467,6 @@ class PlaybackProxyServer {
           }
           _activeResponses.clear();
         },
-      );
-
-      final Map<String, dynamic> startBody = <String, dynamic>{
-        'Name': 'OPPlayBack',
-        'SessionID': ctrl.sessionHex,
-        'OPPlayBack': <String, dynamic>{
-          'Action': 'Start',
-          'EndTime': endStr,
-          'Parameter': <String, dynamic>{
-            'FileName': segment.fileName,
-            'IntelligentPlayBackEvent': '',
-            'IntelligentPlayBackSpeed': 0,
-            'PlayMode': 'ByName',
-            'TransMode': 'TCP',
-            'Value': 0,
-          },
-          'StartTime': startStr,
-        },
-      };
-
-      await ctrl.sendJson(messageId: 1420, body: startBody);
-
-      await firstFrameCompleter.future.timeout(
-        const Duration(seconds: 4),
       );
 
       final HttpServer server =
@@ -469,6 +495,32 @@ class PlaybackProxyServer {
           _activeResponses.remove(request.response);
         });
       });
+
+      final Map<String, dynamic> startBody = <String, dynamic>{
+        'Name': 'OPPlayBack',
+        'SessionID': ctrl.sessionHex,
+        'OPPlayBack': <String, dynamic>{
+          'Action': 'Start',
+          'EndTime': endStr,
+          'Parameter': <String, dynamic>{
+            'FileName': segment.fileName,
+            'IntelligentPlayBackEvent': '',
+            'IntelligentPlayBackSpeed': 0,
+            'PlayMode': 'ByName',
+            'TransMode': 'TCP',
+            'Value': 0,
+          },
+          'StartTime': startStr,
+        },
+      };
+
+      await ctrl.sendJson(messageId: 1420, body: startBody);
+
+      // Aguarda o primeiro quadro ou prossegue com timeout gracioso
+      await firstFrameCompleter.future.timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => 'h264',
+      );
 
       return Success<String>('http://127.0.0.1:${server.port}/playback.ts');
     } catch (e) {

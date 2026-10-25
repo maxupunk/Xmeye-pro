@@ -36,10 +36,12 @@ enum PtzCommand {
 class ChannelEntity {
   final int index; // 0-indexed (0..N-1)
   final String name;
+  final bool isDualLens; // true se o canal for câmera de lente dupla (dual sensor vertical)
 
   const ChannelEntity({
     required this.index,
     required this.name,
+    this.isDualLens = false,
   });
 
   int get displayNumber => index + 1;
@@ -47,17 +49,33 @@ class ChannelEntity {
   String get codeLabel =>
       'CH-${displayNumber.toString().padLeft(2, '0')}';
 
-  Map<String, dynamic> toJson() => {
+  ChannelEntity copyWith({
+    int? index,
+    String? name,
+    bool? isDualLens,
+  }) {
+    return ChannelEntity(
+      index: index ?? this.index,
+      name: name ?? this.name,
+      isDualLens: isDualLens ?? this.isDualLens,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
     'index': index,
     'name': name,
+    'isDualLens': isDualLens,
   };
 
   factory ChannelEntity.fromJson(Map<String, dynamic> json) {
     final int idx = json['index'] is int ? json['index'] as int : 0;
     final String rawName = json['name'] is String ? json['name'] as String : '';
+    final bool dual =
+        json['isDualLens'] is bool ? json['isDualLens'] as bool : false;
     return ChannelEntity(
       index: idx,
       name: rawName.isEmpty ? 'CANAL ${idx + 1}' : rawName,
+      isDualLens: dual,
     );
   }
 }
@@ -203,6 +221,34 @@ class DiscoveredDevice {
   });
 }
 
+/// Tipo de gravação de vídeo NVR compatível com Xiongmai NetSDK (`RecordInfo`).
+enum RecordingType {
+  /// Gravação regular contínua programada (marcador `[R]`).
+  regular,
+
+  /// Gravação acionada por detecção de movimento (marcador `[M]`).
+  motion,
+
+  /// Gravação acionada por sensor ou entrada de alarme (marcador `[A]`).
+  alarm,
+
+  /// Gravação manual ou comando (marcador `[H]` ou `[C]`).
+  manual;
+
+  String get label {
+    switch (this) {
+      case RecordingType.regular:
+        return 'Contínua';
+      case RecordingType.motion:
+        return 'Movimento';
+      case RecordingType.alarm:
+        return 'Alarme';
+      case RecordingType.manual:
+        return 'Manual';
+    }
+  }
+}
+
 /// Segmento de gravação retornado por `OPFileQuery` (`msg_id = 1440/1441`).
 class RecordingSegment {
   final int channel;
@@ -222,5 +268,24 @@ class RecordingSegment {
   Duration get duration => endTime.difference(beginTime);
 
   double get sizeMegabytes => fileLengthKb / 1024.0;
+
+  /// Tipo de gravação deduzido a partir da nomenclatura padrão Xiongmai.
+  RecordingType get type {
+    final String fn = fileName.toUpperCase();
+    if (fn.contains('[M]')) {
+      return RecordingType.motion;
+    }
+    if (fn.contains('[A]')) {
+      return RecordingType.alarm;
+    }
+    if (fn.contains('[H]') || fn.contains('[C]')) {
+      return RecordingType.manual;
+    }
+    return RecordingType.regular;
+  }
+
+  bool get isMotion => type == RecordingType.motion;
+  bool get isAlarm => type == RecordingType.alarm;
+  bool get isRegular => type == RecordingType.regular;
 }
 

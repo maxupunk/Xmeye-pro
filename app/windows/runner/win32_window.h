@@ -13,28 +13,33 @@
 class Win32Window {
  public:
   struct Point {
-    unsigned int x;
-    unsigned int y;
-    Point(unsigned int x, unsigned int y) : x(x), y(y) {}
+    int x;
+    int y;
+    Point(int x, int y) : x(x), y(y) {}
   };
 
   struct Size {
-    unsigned int width;
-    unsigned int height;
-    Size(unsigned int width, unsigned int height)
+    int width;
+    int height;
+    Size(int width, int height)
         : width(width), height(height) {}
   };
 
   Win32Window();
   virtual ~Win32Window();
 
+  // Computes the optimal window bounds or restores the saved bounds from
+  // previous session. Validates against current monitor work area so window
+  // is never off-screen or larger than available workspace.
+  static void GetOptimalBounds(Point& origin, Size& size, bool& is_maximized);
+
+  // Saves current window placement (normal position and maximized state) to registry.
+  void SaveWindowPlacement();
+
   // Creates a win32 window with |title| that is positioned and sized using
-  // |origin| and |size|. New windows are created on the default monitor. Window
-  // sizes are specified to the OS in physical pixels, hence to ensure a
-  // consistent size this function will scale the inputted width and height as
-  // as appropriate for the default monitor. The window is invisible until
-  // |Show| is called. Returns true if the window was created successfully.
-  bool Create(const std::wstring& title, const Point& origin, const Size& size);
+  // |origin| and |size|.
+  bool Create(const std::wstring& title, const Point& origin, const Size& size,
+              bool is_maximized = false);
 
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
@@ -90,6 +95,7 @@ class Win32Window {
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
 
+  bool is_maximized_ = false;
   bool quit_on_close_ = false;
 
   // window handle for top level window.

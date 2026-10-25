@@ -79,3 +79,4 @@ Para garantir que **tanto H.264 quanto H.265/HEVC** funcionem de forma idêntica
   - `Video --vid=1 (h264 704x576 12.000fps)`
   - `Video --vid=1 (hevc 800x448 15.000fps)`
 - Build Windows Release compilado com sucesso.
+

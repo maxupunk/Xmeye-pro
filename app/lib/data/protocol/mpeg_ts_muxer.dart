@@ -52,7 +52,7 @@ class MpegTsMuxer {
     section[5] = 0xC1; // version=0, current_next=1
     section[6] = 0x00; // section_number = 0
     section[7] = 0x00; // last_section_number = 0
-    view.setUint16(8, 0xE100); // PCR PID = 0x0100
+    view.setUint16(8, 0xE100); // PCR PID = 0x0100 (Video stream PID)
     view.setUint16(10, 0xF000); // program_info_length = 0
     section[12] = streamType;
     view.setUint16(13, 0xE100); // Elementary PID = 0x0100
@@ -74,10 +74,22 @@ class MpegTsMuxer {
     return pkt;
   }
 
-  /// Empacota um quadro Annex-B (começando com 00 00 00 01 ou 00 00 01) em pacotes TS de 188 bytes.
-  Uint8List muxFrame(Uint8List annexBData, {int durationMs = 40}) {
+  /// Empacota um quadro Annex-B em pacotes TS de 188 bytes.
+  /// Se [pts] for especificado, utiliza o PTS no clock de 90 kHz.
+  /// Se [isIFrame] for verdadeiro, inclui o campo de adaptação com PCR no primeiro pacote TS.
+  Uint8List muxFrame(
+    Uint8List annexBData, {
+    int? pts,
+    bool isIFrame = false,
+    int durationMs = 40,
+  }) {
     if (annexBData.isEmpty) {
       return Uint8List(0);
+    }
+
+    final int currentPts = pts ?? _pts90khz;
+    if (pts == null) {
+      _pts90khz = (currentPts + (durationMs * 90)) & 0x1FFFFFFFF;
     }
 
     // Monta o cabeçalho PES com PTS (14 bytes)
@@ -93,15 +105,12 @@ class MpegTsMuxer {
     pesHeader[7] = 0x80; // PTS flag = 1
     pesHeader[8] = 0x05; // PES_header_data_length = 5
 
-    final int pts = _pts90khz & 0x1FFFFFFFF;
-    pesHeader[9] = 0x21 | (((pts >> 30) & 0x07) << 1);
-    pesHeader[10] = (pts >> 22) & 0xFF;
-    pesHeader[11] = 0x01 | (((pts >> 15) & 0x7F) << 1);
-    pesHeader[12] = (pts >> 7) & 0xFF;
-    pesHeader[13] = 0x01 | ((pts & 0x7F) << 1);
-
-    // Incrementa o PTS para o próximo quadro (90 ticks por ms)
-    _pts90khz += (durationMs * 90);
+    final int ptsNorm = currentPts & 0x1FFFFFFFF;
+    pesHeader[9] = 0x21 | (((ptsNorm >> 30) & 0x07) << 1);
+    pesHeader[10] = (ptsNorm >> 22) & 0xFF;
+    pesHeader[11] = 0x01 | (((ptsNorm >> 15) & 0x7F) << 1);
+    pesHeader[12] = (ptsNorm >> 7) & 0xFF;
+    pesHeader[13] = 0x01 | ((ptsNorm & 0x7F) << 1);
 
     final int totalLen = pesHeader.length + annexBData.length;
     final BytesBuilder builder = BytesBuilder(copy: false);
@@ -110,9 +119,12 @@ class MpegTsMuxer {
     bool isStart = true;
 
     while (offset < totalLen) {
-      // Cada pacote TS pode carregar até 184 bytes de payload
+      // Se for o primeiro pacote do quadro e isIFrame = true, reserva espaço para PCR (8 bytes)
+      final bool sendPcrOnThisPacket = isStart && isIFrame;
+      final int maxPayload = sendPcrOnThisPacket ? 176 : 184;
+
       final int remaining = totalLen - offset;
-      final int chunkSize = remaining > 184 ? 184 : remaining;
+      final int chunkSize = remaining > maxPayload ? maxPayload : remaining;
 
       final Uint8List chunk = Uint8List(chunkSize);
       for (int i = 0; i < chunkSize; i++) {
@@ -129,6 +141,7 @@ class MpegTsMuxer {
         payload: chunk,
         isStart: isStart,
         continuityCounter: _videoCc,
+        pcr: sendPcrOnThisPacket ? ptsNorm : null,
       );
       _videoCc = (_videoCc + 1) & 0x0F;
       builder.add(pkt);
@@ -140,19 +153,51 @@ class MpegTsMuxer {
     return builder.takeBytes();
   }
 
-  /// Constrói um pacote de 188 bytes com adaptação e padding 0xFF se payload < 184 bytes.
+  /// Constrói um pacote de 188 bytes com adaptação e padding 0xFF se payload < 184 bytes (ou com PCR).
   static Uint8List _createTsPacket({
     required int pid,
     required Uint8List payload,
     required bool isStart,
     required int continuityCounter,
+    int? pcr,
   }) {
     final Uint8List pkt = Uint8List(188);
-    final int padLen = 188 - 4 - payload.length;
 
     pkt[0] = 0x47; // Sync byte
     pkt[1] = (isStart ? 0x40 : 0x00) | ((pid >> 8) & 0x1F);
     pkt[2] = pid & 0xFF;
+
+    if (pcr != null) {
+      // Pacote TS com PCR no Adaptation Field (8 bytes mínimos: 1B len + 1B flags + 6B PCR)
+      const int baseAdaptationLen = 7;
+      final int remainingForPad = 188 - 4 - 1 - baseAdaptationLen - payload.length;
+      final int padLen = remainingForPad > 0 ? remainingForPad : 0;
+      final int totalAdaptationLen = baseAdaptationLen + padLen;
+
+      pkt[3] = 0x30 | (continuityCounter & 0x0F);
+      pkt[4] = totalAdaptationLen & 0xFF;
+      pkt[5] = 0x10; // PCR_flag = 1
+
+      // 6 bytes PCR: 33 bits program_clock_reference_base + 6 bits reserved + 9 bits ext=0
+      final int pcrBase = pcr & 0x1FFFFFFFF;
+      pkt[6] = (pcrBase >> 25) & 0xFF;
+      pkt[7] = (pcrBase >> 17) & 0xFF;
+      pkt[8] = (pcrBase >> 9) & 0xFF;
+      pkt[9] = (pcrBase >> 1) & 0xFF;
+      pkt[10] = ((pcrBase & 0x01) << 7) | 0x7E;
+      pkt[11] = 0x00;
+
+      // Padding adicional 0xFF dentro do adaptation field
+      for (int i = 0; i < padLen; i++) {
+        pkt[12 + i] = 0xFF;
+      }
+
+      final int payloadOffset = 4 + 1 + totalAdaptationLen;
+      pkt.setRange(payloadOffset, payloadOffset + payload.length, payload);
+      return pkt;
+    }
+
+    final int padLen = 188 - 4 - payload.length;
 
     if (padLen == 0) {
       // Sem adaptation field: cabeçalho de 4 bytes + 184 bytes payload

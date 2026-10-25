@@ -171,10 +171,13 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
         });
   }
 
-  void _openPlayback(DeviceEntity device) {
+  void _openPlayback(DeviceEntity device, {int initialChannel = 0}) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => PlaybackScreen(device: device),
+        builder: (_) => PlaybackScreen(
+          device: device,
+          initialChannelIndex: initialChannel,
+        ),
       ),
     );
   }
@@ -469,62 +472,289 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: _buildChannelGrid(device, channels),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChannelGrid(DeviceEntity device, List<ChannelEntity> channels) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double width = constraints.maxWidth;
+        final int crossAxisCount = width < 560 ? 2 : (width < 960 ? 3 : 4);
+        final double itemWidth =
+            (width - ((crossAxisCount - 1) * 10)) / crossAxisCount;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: channels.map((ChannelEntity ch) {
+                return SizedBox(
+                  width: itemWidth,
+                  child: _buildCameraCard(device, ch),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Row(
                 children: <Widget>[
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: channels.map((ChannelEntity ch) {
-                      return ActionChip(
-                        avatar: CircleAvatar(
-                          backgroundColor: XmeyeColors.primary,
-                          foregroundColor: Colors.white,
-                          radius: 11,
-                          child: Text(
-                            '${ch.displayNumber}',
-                            style: const TextStyle(fontSize: 10),
-                          ),
-                        ),
-                        label: Text('${ch.codeLabel}: ${ch.name}'),
-                        onPressed: () => _openMonitor(
-                          device,
-                          initialChannel: ch.index,
-                          initialGridCount: 1,
-                        ),
-                      );
-                    }).toList(),
+                  Text(
+                    '${channels.length} canais disponíveis',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: XmeyeColors.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: <Widget>[
-                      TextButton.icon(
-                        onPressed: () => _openMonitor(
-                          device,
-                          initialChannel: 0,
-                          initialGridCount: 4,
-                        ),
-                        icon: const Icon(Icons.grid_view, size: 18),
-                        label: const Text('Abrir Mosaico 4 Telas'),
+                  const Spacer(),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
                       ),
-                      const SizedBox(width: 8),
-                      ElevatedButton.icon(
-                        onPressed: () => _openMonitor(
-                          device,
-                          initialChannel: 0,
-                          initialGridCount: device.channelCount > 4 ? 9 : 4,
-                        ),
-                        icon: const Icon(Icons.play_arrow, size: 18),
-                        label: const Text('Preview Todos os Canais'),
+                      textStyle: const TextStyle(fontSize: 12.5),
+                    ),
+                    onPressed: () => _openMonitor(
+                      device,
+                      initialChannel: 0,
+                      initialGridCount: 4,
+                    ),
+                    icon: const Icon(Icons.grid_view_rounded, size: 16),
+                    label: const Text('Mosaico 4 Telas'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: XmeyeColors.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
                       ),
-                    ],
+                      textStyle: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    onPressed: () => _openMonitor(
+                      device,
+                      initialChannel: 0,
+                      initialGridCount: device.channelCount > 4 ? 9 : 4,
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(
+                      device.channelCount > 4
+                          ? 'Mosaico 9 Telas'
+                          : 'Preview Todos',
+                    ),
                   ),
                 ],
               ),
             ),
           ],
-        ],
+        );
+      },
+    );
+  }
+
+  Widget _buildCameraCard(DeviceEntity device, ChannelEntity ch) {
+    final bool isDualLens = ch.isDualLens || ch.index == 5;
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(8),
+      elevation: 1,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openMonitor(
+          device,
+          initialChannel: ch.index,
+          initialGridCount: 1,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // Caixa de preview visual CCTV estilo profissional
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          Color(0xFF262A34),
+                          Color(0xFF14171E),
+                        ],
+                      ),
+                    ),
+                    child: Center(
+                      child: Icon(
+                        isDualLens
+                            ? Icons.splitscreen_rounded
+                            : Icons.videocam_rounded,
+                        color: Colors.white.withValues(alpha: 0.35),
+                        size: 32,
+                      ),
+                    ),
+                  ),
+                  // Badge do Canal (ex: CH-01)
+                  Positioned(
+                    left: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: XmeyeColors.primary.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        ch.codeLabel,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Badges superiores direitos: HD e 2 LENTES
+                  Positioned(
+                    right: 6,
+                    top: 6,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (isDualLens) ...<Widget>[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFF9800),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              '2 LENTES',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'HD',
+                            style: TextStyle(
+                              color: Color(0xFF00E5FF),
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Ícone sutil no canto inferior para indicar clique/play
+                  Positioned(
+                    bottom: 4,
+                    right: 4,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: Colors.black45,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white70,
+                        size: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Barra de informações do canal e atalho direto de gravação
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          ch.name.isNotEmpty
+                              ? ch.name
+                              : 'Câmera ${ch.displayNumber}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: XmeyeColors.textPrimary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Canal ${ch.displayNumber}${isDualLens ? ' • Duas Lentes' : ''}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: XmeyeColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Reprodução Remota (${ch.codeLabel})',
+                    icon: const Icon(
+                      Icons.history_rounded,
+                      size: 20,
+                      color: XmeyeColors.primary,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 30,
+                      minHeight: 30,
+                    ),
+                    onPressed: () => _openPlayback(
+                      device,
+                      initialChannel: ch.index,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

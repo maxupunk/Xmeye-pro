@@ -51,6 +51,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Capture window state before Flutter processes or closes
+  if (message == WM_CLOSE || message == WM_DESTROY || message == WM_EXITSIZEMOVE) {
+    SaveWindowPlacement();
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

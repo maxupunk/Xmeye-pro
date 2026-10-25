@@ -26,6 +26,12 @@ abstract final class XmeyeColors {
   /// `record_red` (#FE5353)
   static const Color recordRed = Color(0xFFFE5353);
 
+  /// Cores da linha do tempo e tipos de gravação (compatível com RecordInfo.color_type)
+  static const Color recordRegular = Color(0xFF2196F3); // Azul/Ciano: Contínuo
+  static const Color recordMotion = Color(0xFFFF9800); // Âmbar/Laranja: Movimento
+  static const Color recordAlarm = Color(0xFFF44336); // Vermelho: Alarme
+  static const Color recordManual = Color(0xFF9C27B0); // Roxo: Manual
+
   /// `title_bg` (#FFFFFF)
   static const Color titleBarBg = Color(0xFFFFFFFF);
 

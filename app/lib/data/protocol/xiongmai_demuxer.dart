@@ -66,14 +66,15 @@ class XiongmaiDemuxer {
 
       final int marker = bytes[pos + 3];
       if (marker == 0xFC || marker == 0xFE) {
-        // I-Frame: cabeçalho de 16 bytes, byte[4] = codec (0x02=H264, 0x03=HEVC), uint32 len em 12..15
+        // I-Frame: cabeçalho de 16 bytes, byte[4] = codec (0x02=H264, 0x03=HEVC ou 0x53 em HD), uint32 len em 12..15
         if (pos + 16 > bytes.length) {
           break;
         }
         final int codecByte = bytes[pos + 4];
-        if (codecByte == 0x03 || marker == 0xFE) {
+        final int codecType = codecByte & 0x0F;
+        if (codecType == 0x03 || marker == 0xFE) {
           _detectedCodec = 'hevc';
-        } else if (codecByte == 0x02) {
+        } else if (codecType == 0x02) {
           _detectedCodec = 'h264';
         }
         final ByteData view = ByteData.sublistView(bytes, pos, pos + 16);
@@ -88,6 +89,23 @@ class XiongmaiDemuxer {
         final Uint8List payload = Uint8List.fromList(
           Uint8List.sublistView(bytes, pos + 16, pos + 16 + payloadLen),
         );
+
+        // Inspeção profunda do cabeçalho NAL para garantir 100% de precisão de codec
+        if (payload.length > 4) {
+          final int sc = payload[2] == 0x01
+              ? 3
+              : (payload[3] == 0x01 ? 4 : 0);
+          if (sc > 0 && payload.length > sc) {
+            final int nalByte = payload[sc];
+            final int hevcNal = (nalByte >> 1) & 0x3F;
+            if (hevcNal >= 32 && hevcNal <= 34) {
+              _detectedCodec = 'hevc';
+            } else if ((nalByte & 0x1F) == 7) {
+              _detectedCodec = 'h264';
+            }
+          }
+        }
+
         frames.add(
           XiongmaiFrame(
             type: XiongmaiFrameType.videoIFrame,
