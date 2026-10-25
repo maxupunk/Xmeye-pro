@@ -15,6 +15,7 @@ decompiled/
 
 # Flutter / Dart Build e cache
 build/
+dist/
 .dart_tool/
 .packages
 .flutter-plugins-dependencies
