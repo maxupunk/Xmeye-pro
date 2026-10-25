@@ -126,3 +126,4 @@ Caso a solicitação do usuário envolva novas etapas do projeto:
 2. **Áudio Bidirecional (Talk / Intercom):** Captura de microfone do celular/PC, codificação em G.711A (8kHz 16-bit mono) e envio de pacotes de fala via sub-stream DVRIP.
 3. **Configurações Remotas do NVR:** Telas para ajuste de codificação (FPS, Bitrate, Qualidade), ajuste de data/hora do gravador e sensibilidade de detecção de movimento.
 4. **Push de Alarmes / Eventos em Tempo Real:** Socket permanente escutando mensagens assíncronas `NetAlarm` do gravador para exibir notificações com miniatura do evento.
+
