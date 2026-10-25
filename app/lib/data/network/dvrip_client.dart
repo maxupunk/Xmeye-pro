@@ -425,11 +425,13 @@ class DvripClient {
         }
       });
 
-      await sendJson(messageId: messageId, body: body);
-
-      final DvripPacket result = await completer.future.timeout(timeout);
-      await sub.cancel();
-      return Success<DvripPacket>(result);
+      try {
+        await sendJson(messageId: messageId, body: body);
+        final DvripPacket result = await completer.future.timeout(timeout);
+        return Success<DvripPacket>(result);
+      } finally {
+        await sub.cancel();
+      }
     } on TimeoutException catch (e) {
       return Failure<DvripPacket>(
         'Tempo esgotado aguardando resposta do comando $messageId em $host:$port.',
@@ -486,8 +488,11 @@ class DvripClient {
       return raw;
     }
     if (raw is String) {
-      final String cleaned = raw.trim().toLowerCase().replaceFirst('0x', '');
-      return int.tryParse(cleaned, radix: 16) ?? int.tryParse(cleaned);
+      final String trimmed = raw.trim();
+      if (trimmed.toLowerCase().startsWith('0x')) {
+        return int.tryParse(trimmed.substring(2), radix: 16);
+      }
+      return int.tryParse(trimmed) ?? int.tryParse(trimmed, radix: 16);
     }
     return null;
   }
@@ -514,5 +519,8 @@ class DvripClient {
       await _socket?.close();
     } catch (_) {}
     _socket = null;
+    if (!_packetController.isClosed) {
+      await _packetController.close();
+    }
   }
 }

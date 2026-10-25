@@ -179,9 +179,7 @@ class LanDiscoveryService implements ILanDiscoveryService {
     final String sn = netCommonObj['SN'] is String
         ? netCommonObj['SN'] as String
         : '';
-    final int channelNum = netCommonObj['ChannelNum'] is int
-        ? netCommonObj['ChannelNum'] as int
-        : 1;
+    final int channelNum = _parseChannelCount(netCommonObj['ChannelNum']);
 
     foundByIp[effectiveIp] = DiscoveredDevice(
       hostIp: effectiveIp,
@@ -190,7 +188,26 @@ class LanDiscoveryService implements ILanDiscoveryService {
       httpPort: httpPort,
       macAddress: mac,
       serialNumber: sn,
-      channelCount: channelNum > 0 ? channelNum : 1,
+      channelCount: channelNum,
     );
+  }
+
+  static int _parseChannelCount(Object? raw) {
+    if (raw is int) {
+      return raw > 0 ? raw : 1;
+    }
+    if (raw is String) {
+      final String trimmed = raw.trim();
+      int? parsed;
+      if (trimmed.toLowerCase().startsWith('0x')) {
+        parsed = int.tryParse(trimmed.substring(2), radix: 16);
+      } else {
+        parsed = int.tryParse(trimmed) ?? int.tryParse(trimmed, radix: 16);
+      }
+      if (parsed != null && parsed > 0) {
+        return parsed;
+      }
+    }
+    return 1;
   }
 }

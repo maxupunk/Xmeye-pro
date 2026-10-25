@@ -182,6 +182,22 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     );
   }
 
+  Future<void> _toggleChannelDualLens(
+    DeviceEntity device,
+    ChannelEntity channel,
+  ) async {
+    final List<ChannelEntity> updatedChannels =
+        device.effectiveChannels.map((ChannelEntity c) {
+      if (c.index == channel.index) {
+        return c.copyWith(isDualLens: !c.isDualLens);
+      }
+      return c;
+    }).toList();
+    final DeviceEntity updated = device.copyWith(channels: updatedChannels);
+    await widget.repository.saveDevice(updated);
+    await _loadSavedDevices();
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<DeviceEntity> filtered = _devices.where((DeviceEntity d) {
@@ -567,7 +583,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   }
 
   Widget _buildCameraCard(DeviceEntity device, ChannelEntity ch) {
-    final bool isDualLens = ch.isDualLens || ch.index == 5;
+    final bool isDualLens = ch.isDualLens;
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(8),
@@ -639,27 +655,38 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        if (isDualLens) ...<Widget>[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFF9800),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Text(
-                              '2 LENTES',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 8.5,
-                                fontWeight: FontWeight.bold,
+                        Tooltip(
+                          message: isDualLens
+                              ? 'Câmera com 2 lentes ativada (toque para alternar)'
+                              : 'Toque para marcar como câmera de 2 lentes (dual lens)',
+                          child: InkWell(
+                            onTap: () => _toggleChannelDualLens(device, ch),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isDualLens
+                                    ? const Color(0xFFFF9800)
+                                    : Colors.black38,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                isDualLens ? '2 LENTES' : '1 LENTE',
+                                style: TextStyle(
+                                  color: isDualLens
+                                      ? Colors.white
+                                      : Colors.white70,
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                        ],
+                        ),
+                        const SizedBox(width: 4),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 5,

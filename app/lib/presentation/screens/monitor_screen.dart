@@ -90,9 +90,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
       _currentPage = _selectedChannel ~/ _gridCount;
     }
 
-    // Inicializa canais com 2 câmeras (lente dupla), incluindo CH-06 Cozinha
+    // Inicializa canais configurados como lente dupla
     for (final ChannelEntity ch in _device.effectiveChannels) {
-      if (ch.isDualLens || ch.index == 5 || ch.name.toLowerCase().contains('cozinha')) {
+      if (ch.isDualLens) {
         _dualLensChannels.add(ch.index);
       }
     }
@@ -237,11 +237,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
       });
     }
 
+    LiveChannelProxy? proxyInstance;
     try {
       final LiveChannelProxy? oldProxy = _proxies.remove(channelIndex);
       await oldProxy?.stop();
 
       final LiveChannelProxy proxy = LiveChannelProxy();
+      proxyInstance = proxy;
       _proxies[channelIndex] = proxy;
 
       final Result<String> proxyRes = await proxy.start(
@@ -251,6 +253,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
       );
 
       if (!mounted) {
+        await proxy.stop();
+        return;
+      }
+
+      // Se o proxy atual já foi substituído por outra requisição mais recente, descarta
+      if (_proxies[channelIndex] != proxy) {
         await proxy.stop();
         return;
       }
@@ -312,13 +320,15 @@ class _MonitorScreenState extends State<MonitorScreen> {
         setState(() {});
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && _proxies[channelIndex] == proxyInstance) {
         setState(() {
           _channelErrors[channelIndex] = 'Erro no canal ${channelIndex + 1}: $e';
         });
       }
     } finally {
-      _openingChannels.remove(channelIndex);
+      if (_proxies[channelIndex] == proxyInstance) {
+        _openingChannels.remove(channelIndex);
+      }
     }
   }
 
@@ -1466,8 +1476,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                 final ChannelEntity ch = channels[index];
                 final bool isSelected = ch.index == _selectedChannel;
                 final bool isDualLens = _dualLensChannels.contains(ch.index) ||
-                    ch.isDualLens ||
-                    ch.index == 5;
+                    ch.isDualLens;
                 final bool isStreaming = _players[ch.index] != null;
 
                 return InkWell(

@@ -137,11 +137,27 @@ class LocalDeviceRepository implements IDeviceRepository {
           .whereType<File>()
           .where((File f) => f.path.toLowerCase().endsWith('.png'))
           .toList();
-      files.sort(
-        (File a, File b) =>
-            b.lastModifiedSync().compareTo(a.lastModifiedSync()),
+
+      final List<({File file, DateTime modified})> withDates =
+          <({File file, DateTime modified})>[];
+      for (final File f in files) {
+        try {
+          withDates.add((file: f, modified: f.lastModifiedSync()));
+        } catch (_) {
+          withDates.add(
+            (file: f, modified: DateTime.fromMillisecondsSinceEpoch(0)),
+          );
+        }
+      }
+
+      withDates.sort(
+        (
+          ({File file, DateTime modified}) a,
+          ({File file, DateTime modified}) b,
+        ) => b.modified.compareTo(a.modified),
       );
-      return files;
+
+      return withDates.map((item) => item.file).toList();
     } catch (_) {
       return <File>[];
     }
