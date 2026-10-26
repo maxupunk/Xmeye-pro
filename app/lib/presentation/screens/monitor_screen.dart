@@ -80,16 +80,17 @@ class _MonitorScreenState extends State<MonitorScreen> {
     );
     _gridCount = widget.initialGridCount ??
         (_device.channelCount > 1 ? 4 : 1);
-    if (_gridCount > 1) {
-      _previousGridCountBeforeSingle = _gridCount;
-      _currentPage = _selectedChannel ~/ _gridCount;
-    }
 
     // Inicializa canais configurados como lente dupla
     for (final ChannelEntity ch in _device.effectiveChannels) {
       if (ch.isDualLens) {
         _dualLensChannels.add(ch.index);
       }
+    }
+
+    if (_gridCount > 1) {
+      _previousGridCountBeforeSingle = _gridCount;
+      _currentPage = _pageIndexForChannel(_selectedChannel);
     }
 
     _startBitrateMonitor();
@@ -158,6 +159,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
           if (widget.initialGridCount == null && updated.channelCount > 1) {
             _gridCount = 4;
             _previousGridCountBeforeSingle = 4;
+            _currentPage = _pageIndexForChannel(_selectedChannel);
           }
         });
       }
@@ -170,20 +172,76 @@ class _MonitorScreenState extends State<MonitorScreen> {
     }
   }
 
-  List<int> _visibleChannels() {
+  /// Calcula as páginas dinâmicas de canais respeitando a capacidade visual da grade.
+  /// No modo 4 Telas com lente dupla em 2x altura, a câmera dupla ocupa 2 slots de altura,
+  /// permitindo exatamente 3 câmeras na página (1 dupla + 2 normais).
+  List<List<int>> _computePages() {
     final int total = _device.channelCount;
+    if (total == 0) {
+      return <List<int>>[<int>[]];
+    }
+    if (_gridCount == 1) {
+      return List<List<int>>.generate(total, (int i) => <int>[i]);
+    }
+
+    if (_gridCount == 4 && _dualLensMode == DualLensMode.doubleHeight) {
+      final List<List<int>> pages = <List<int>>[];
+      List<int> current = <int>[];
+      int currentWeight = 0;
+
+      for (int ch = 0; ch < total; ch++) {
+        final bool isDual = _dualLensChannels.contains(ch);
+        final int weight = isDual ? 2 : 1;
+
+        if (currentWeight + weight > 4 && current.isNotEmpty) {
+          pages.add(current);
+          current = <int>[];
+          currentWeight = 0;
+        }
+
+        current.add(ch);
+        currentWeight += weight;
+
+        if (currentWeight >= 4) {
+          pages.add(current);
+          current = <int>[];
+          currentWeight = 0;
+        }
+      }
+
+      if (current.isNotEmpty) {
+        pages.add(current);
+      }
+      return pages.isNotEmpty ? pages : <List<int>>[<int>[]];
+    }
+
+    // Grid 4 (sem 2x altura), 9 ou 16: divisão uniforme
+    final List<List<int>> pages = <List<int>>[];
+    for (int i = 0; i < total; i += _gridCount) {
+      final int end = (i + _gridCount < total) ? i + _gridCount : total;
+      pages.add(List<int>.generate(end - i, (int idx) => i + idx));
+    }
+    return pages.isNotEmpty ? pages : <List<int>>[<int>[]];
+  }
+
+  /// Retorna o índice da página onde o canal informado está alocado.
+  int _pageIndexForChannel(int channel) {
+    final List<List<int>> pages = _computePages();
+    for (int p = 0; p < pages.length; p++) {
+      if (pages[p].contains(channel)) {
+        return p;
+      }
+    }
+    return 0;
+  }
+
+  List<int> _visibleChannels() {
     if (_gridCount == 1) {
       return <int>[_selectedChannel];
     }
-    final int start = _currentPage * _gridCount;
-    final List<int> list = <int>[];
-    for (int i = 0; i < _gridCount; i++) {
-      final int ch = start + i;
-      if (ch < total) {
-        list.add(ch);
-      }
-    }
-    return list;
+    final List<List<int>> pages = _computePages();
+    final int safePage = _currentPage.clamp(0, pages.length - 1);
+    return pages[safePage];
   }
 
   Future<void> _syncVisiblePlayers() async {
@@ -309,7 +367,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
               if (mounted) {
                 setState(() {
                   _dualLensChannels.add(channelIndex);
+                  _currentPage = _pageIndexForChannel(_selectedChannel);
                 });
+                _syncVisiblePlayers();
               }
             }
           }
@@ -353,11 +413,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
       return;
     }
     setState(() {
+      _gridCount = newGridCount;
       if (newGridCount > 1) {
         _previousGridCountBeforeSingle = newGridCount;
-        _currentPage = _selectedChannel ~/ newGridCount;
+        _currentPage = _pageIndexForChannel(_selectedChannel);
+      } else {
+        _currentPage = _selectedChannel;
       }
-      _gridCount = newGridCount;
     });
     widget.repository.savePreferredGridCount(newGridCount);
     _syncVisiblePlayers();
@@ -368,10 +430,11 @@ class _MonitorScreenState extends State<MonitorScreen> {
       _selectedChannel = channelIndex;
       if (_gridCount == 1) {
         _gridCount = _previousGridCountBeforeSingle;
-        _currentPage = _selectedChannel ~/ _gridCount;
+        _currentPage = _pageIndexForChannel(_selectedChannel);
       } else {
         _previousGridCountBeforeSingle = _gridCount;
         _gridCount = 1;
+        _currentPage = _selectedChannel;
       }
     });
     _syncVisiblePlayers();
@@ -482,6 +545,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
               );
     final StreamQuality activeQuality =
         _channelQualities[_selectedChannel] ?? StreamQuality.sdExtra;
+    final List<List<int>> pages = _computePages();
+    final int totalPages = pages.length;
 
     return Scaffold(
       backgroundColor:
@@ -498,8 +563,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
                     tooltip: 'Modo Câmera Dupla',
                     icon: const Icon(Icons.splitscreen_rounded),
                     initialValue: _dualLensMode,
-                    onSelected: (DualLensMode mode) =>
-                        setState(() => _dualLensMode = mode),
+                    onSelected: (DualLensMode mode) {
+                      setState(() {
+                        _dualLensMode = mode;
+                        _currentPage = _pageIndexForChannel(_selectedChannel);
+                      });
+                      _syncVisiblePlayers();
+                    },
                     itemBuilder: (BuildContext context) =>
                         <PopupMenuEntry<DualLensMode>>[
                       const PopupMenuItem<DualLensMode>(
@@ -578,84 +648,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
                 ),
               ],
             ),
-      body: Column(
-        children: <Widget>[
-          if (!_isFullscreen)
-            Container(
-              width: double.infinity,
-              color: XmeyeColors.monitorDarkBg,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: Row(
-                children: <Widget>[
-                  const Icon(
-                    Icons.fiber_manual_record,
-                    size: 10,
-                    color: XmeyeColors.onlineGreen,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'DVRIP ${_device.host}:${_device.tcpPort} • '
-                    'Canal ${activeChannel.displayNumber}/${_device.channelCount} • '
-                    '${_currentKbps.toStringAsFixed(1)} KB/s',
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (_gridCount > 1 &&
-                      _device.channelCount > _gridCount) ...<Widget>[
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: const Icon(
-                        Icons.chevron_left,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                      onPressed: _currentPage > 0
-                          ? () {
-                              setState(() => _currentPage--);
-                              _syncVisiblePlayers();
-                            }
-                          : null,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Text(
-                        'Pág ${_currentPage + 1}/${((_device.channelCount - 1) ~/ _gridCount) + 1}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: const Icon(
-                        Icons.chevron_right,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                      onPressed: (_currentPage + 1) * _gridCount <
-                              _device.channelCount
-                          ? () {
-                              setState(() => _currentPage++);
-                              _syncVisiblePlayers();
-                            }
-                          : null,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-
-          Expanded(
-            flex: _isFullscreen ? 10 : 6,
-            child: Stack(
+      body: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          if (_isFullscreen) {
+            return Stack(
               children: <Widget>[
                 Container(
                   color: Colors.black,
@@ -666,92 +662,186 @@ class _MonitorScreenState extends State<MonitorScreen> {
                     ),
                   ),
                 ),
-                if (_isFullscreen)
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: FloatingActionButton.small(
-                      backgroundColor: Colors.black54,
-                      foregroundColor: Colors.white,
-                      onPressed: () =>
-                          setState(() => _isFullscreen = false),
-                      child: const Icon(Icons.fullscreen_exit),
-                    ),
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: FloatingActionButton.small(
+                    backgroundColor: Colors.black54,
+                    foregroundColor: Colors.white,
+                    onPressed: () =>
+                        setState(() => _isFullscreen = false),
+                    child: const Icon(Icons.fullscreen_exit),
                   ),
+                ),
               ],
-            ),
-          ),
+            );
+          }
 
-          if (!_isFullscreen) ...<Widget>[
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: <Widget>[
-                  _buildCenterAction(
-                    icon: _isMuted ? Icons.volume_off : Icons.volume_up,
-                    label: _isMuted ? 'Sem Áudio' : 'Áudio Ativo',
-                    isActive: !_isMuted,
-                    onTap: () {
-                      setState(() => _isMuted = !_isMuted);
-                      _applyAudioFocus();
-                    },
-                  ),
-                  _buildCenterAction(
-                    icon: Icons.camera_alt_outlined,
-                    label: 'Capturar',
-                    onTap: _captureSnapshot,
-                  ),
-                  _buildCenterAction(
-                    icon: Icons.hd_outlined,
-                    label: 'Fluxo ${activeQuality.label}',
-                    isActive: activeQuality == StreamQuality.hdMain,
-                    onTap: _toggleSelectedQuality,
-                  ),
-                  _buildCenterAction(
-                    icon: Icons.control_camera,
-                    label: 'PTZ',
-                    isActive: _showPtzPanel,
-                    onTap: () =>
-                        setState(() => _showPtzPanel = !_showPtzPanel),
-                  ),
-                  _buildCenterAction(
-                    icon: Icons.tune,
-                    label: 'Config NVR',
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => NvrSettingsScreen(
-                            device: _device,
-                            repository: widget.repository,
-                            initialChannelIndex: _selectedChannel,
+          // Modo Normal: O contêiner de vídeo adota proporção 16:9 estrita com base na largura da janela.
+          // Quando a altura da janela aumenta, o espaço de vídeo NÃO AUMENTA;
+          // todo o espaço vertical adicional é transferido para o painel inferior (Expanded).
+          final double availableWidth = constraints.maxWidth;
+          final double naturalVideoHeight = availableWidth * 9 / 16;
+          final double maxVideoHeight =
+              (constraints.maxHeight - 220.0).clamp(160.0, double.infinity);
+          final double videoHeight =
+              naturalVideoHeight.clamp(0.0, maxVideoHeight);
+
+          return Column(
+            children: <Widget>[
+              Container(
+                width: double.infinity,
+                color: XmeyeColors.monitorDarkBg,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.fiber_manual_record,
+                      size: 10,
+                      color: XmeyeColors.onlineGreen,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'DVRIP ${_device.host}:${_device.tcpPort} • '
+                      'Canal ${activeChannel.displayNumber}/${_device.channelCount} • '
+                      '${_currentKbps.toStringAsFixed(1)} KB/s',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (_gridCount > 1 && totalPages > 1) ...<Widget>[
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(
+                          Icons.chevron_left,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        onPressed: _currentPage > 0
+                            ? () {
+                                setState(() => _currentPage--);
+                                _syncVisiblePlayers();
+                              }
+                            : null,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          'Pág ${_currentPage + 1}/$totalPages',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
                           ),
                         ),
-                      ).then((_) => _initSessionAndChannels());
-                    },
-                  ),
-                  _buildCenterAction(
-                    icon: Icons.refresh,
-                    label: 'Reconectar',
-                    onTap: () => _openChannelStream(
-                      _selectedChannel,
-                      activeQuality,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(
+                          Icons.chevron_right,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        onPressed: _currentPage < totalPages - 1
+                            ? () {
+                                setState(() => _currentPage++);
+                                _syncVisiblePlayers();
+                              }
+                            : null,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              SizedBox(
+                width: availableWidth,
+                height: videoHeight,
+                child: Container(
+                  color: Colors.black,
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: _buildVideoGrid(channels),
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
-            const Divider(height: 1),
 
-            Expanded(
-              flex: 4,
-              child: _showPtzPanel
-                  ? _buildPtzConsole()
-                  : _buildMonitorFunctionGrid(channels),
-            ),
-          ],
-        ],
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: <Widget>[
+                    _buildCenterAction(
+                      icon: _isMuted ? Icons.volume_off : Icons.volume_up,
+                      label: _isMuted ? 'Sem Áudio' : 'Áudio Ativo',
+                      isActive: !_isMuted,
+                      onTap: () {
+                        setState(() => _isMuted = !_isMuted);
+                        _applyAudioFocus();
+                      },
+                    ),
+                    _buildCenterAction(
+                      icon: Icons.camera_alt_outlined,
+                      label: 'Capturar',
+                      onTap: _captureSnapshot,
+                    ),
+                    _buildCenterAction(
+                      icon: Icons.hd_outlined,
+                      label: 'Fluxo ${activeQuality.label}',
+                      isActive: activeQuality == StreamQuality.hdMain,
+                      onTap: _toggleSelectedQuality,
+                    ),
+                    _buildCenterAction(
+                      icon: Icons.control_camera,
+                      label: 'PTZ',
+                      isActive: _showPtzPanel,
+                      onTap: () =>
+                          setState(() => _showPtzPanel = !_showPtzPanel),
+                    ),
+                    _buildCenterAction(
+                      icon: Icons.tune,
+                      label: 'Config NVR',
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => NvrSettingsScreen(
+                              device: _device,
+                              repository: widget.repository,
+                              initialChannelIndex: _selectedChannel,
+                            ),
+                          ),
+                        ).then((_) => _initSessionAndChannels());
+                      },
+                    ),
+                    _buildCenterAction(
+                      icon: Icons.refresh,
+                      label: 'Reconectar',
+                      onTap: () => _openChannelStream(
+                        _selectedChannel,
+                        activeQuality,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+
+              Expanded(
+                child: _showPtzPanel
+                    ? _buildPtzConsole()
+                    : _buildMonitorFunctionGrid(channels),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -780,8 +870,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
       16 => 4,
       _ => 2,
     };
-    final int startChannel =
-        _gridCount == 1 ? _selectedChannel : _currentPage * _gridCount;
+    final List<int> pageChannels = _visibleChannels();
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -794,10 +883,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
               child: Row(
                 children: List<Widget>.generate(side, (int col) {
                   final int cellOffset = row * side + col;
-                  final int channelIdx = _gridCount == 1
-                      ? _selectedChannel
-                      : startChannel + cellOffset;
-                  final bool isValidChannel =
+                  final int channelIdx = cellOffset < pageChannels.length
+                      ? pageChannels[cellOffset]
+                      : -1;
+                  final bool isValidChannel = channelIdx >= 0 &&
                       channelIdx < _device.channelCount;
                   final bool isSelected = channelIdx == _selectedChannel;
 
@@ -820,8 +909,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
     );
   }
 
-  /// Constrói mosaico inteligente dando DOBRO DE ALTURA à câmera de lente dupla (ex: CH-06)
-  /// sem distorção das duas lentes empilhadas verticalmente.
+  /// Constrói mosaico inteligente exibindo EXATAMENTE 3 BLOCOS no modo 4 telas:
+  /// - 1 coluna com a câmera de lente dupla (dobro de altura, 100% da altura da coluna)
+  /// - 1 coluna empilhando as 2 câmeras normais (cada uma com 50% da altura, proporção nativa 16:9).
+  /// Elimina distorções, barras pretas e substitutos vazios ("Sem Canal").
   Widget _buildDualLensAdaptiveGrid(
     List<int> pageChannels,
     List<ChannelEntity> channels,
@@ -830,128 +921,46 @@ class _MonitorScreenState extends State<MonitorScreen> {
     final List<int> others =
         pageChannels.where((int ch) => ch != dualLensChannel).toList();
 
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double totalW = constraints.maxWidth;
+    // Posiciona a câmera de lente dupla na esquerda ou direita mantendo a ordem numérica
+    final bool dualOnLeft = others.isEmpty || dualLensChannel < others[0];
 
-        // Em telas largas (desktop), usa 3 colunas para proporção nativa perfeita:
-        // Coluna 1 (35%): others[0] (topo), others[1] (base)
-        // Coluna 2 (30%): dualLensChannel (100% de altura = dobro da altura dos normais)
-        // Coluna 3 (35%): others[2] (topo), extra (base)
-        if (totalW > 640) {
-          return Row(
-            children: <Widget>[
-              Expanded(
-                flex: 35,
-                child: Column(
-                  children: <Widget>[
-                    Expanded(
-                      child: others.isNotEmpty
-                          ? _buildVideoCell(
-                              channelIdx: others[0],
-                              channels: channels,
-                              isValidChannel: others[0] < _device.channelCount,
-                              isSelected: others[0] == _selectedChannel,
-                            )
-                          : const SizedBox(),
-                    ),
-                    Expanded(
-                      child: others.length > 1
-                          ? _buildVideoCell(
-                              channelIdx: others[1],
-                              channels: channels,
-                              isValidChannel: others[1] < _device.channelCount,
-                              isSelected: others[1] == _selectedChannel,
-                            )
-                          : const SizedBox(),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                flex: 30,
-                child: _buildVideoCell(
-                  channelIdx: dualLensChannel,
-                  channels: channels,
-                  isValidChannel: dualLensChannel < _device.channelCount,
-                  isSelected: dualLensChannel == _selectedChannel,
-                  isDoubleHeight: true,
-                ),
-              ),
-              Expanded(
-                flex: 35,
-                child: Column(
-                  children: <Widget>[
-                    Expanded(
-                      child: others.length > 2
-                          ? _buildVideoCell(
-                              channelIdx: others[2],
-                              channels: channels,
-                              isValidChannel: others[2] < _device.channelCount,
-                              isSelected: others[2] == _selectedChannel,
-                            )
-                          : const SizedBox(),
-                    ),
-                    Expanded(
-                      child: others.length > 3
-                          ? _buildVideoCell(
-                              channelIdx: others[3],
-                              channels: channels,
-                              isValidChannel: others[3] < _device.channelCount,
-                              isSelected: others[3] == _selectedChannel,
-                            )
-                          : const Center(
-                              child: Text(
-                                'Sem Canal',
-                                style: TextStyle(
-                                  color: Colors.white38,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        }
+    final Widget dualLensCell = _buildVideoCell(
+      channelIdx: dualLensChannel,
+      channels: channels,
+      isValidChannel: dualLensChannel < _device.channelCount,
+      isSelected: dualLensChannel == _selectedChannel,
+      isDoubleHeight: true,
+    );
 
-        // Layout de 2 colunas para janelas estreitas
-        return Row(
-          children: <Widget>[
-            Expanded(
-              flex: 50,
-              child: _buildVideoCell(
-                channelIdx: dualLensChannel,
-                channels: channels,
-                isValidChannel: dualLensChannel < _device.channelCount,
-                isSelected: dualLensChannel == _selectedChannel,
-                isDoubleHeight: true,
-              ),
-            ),
-            Expanded(
-              flex: 50,
-              child: Column(
-                children: others.map((int ch) {
-                  return Expanded(
-                    child: _buildVideoCell(
-                      channelIdx: ch,
-                      channels: channels,
-                      isValidChannel: ch < _device.channelCount,
-                      isSelected: ch == _selectedChannel,
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-          ],
+    final Widget othersColumn = Column(
+      children: others.map((int ch) {
+        return Expanded(
+          child: _buildVideoCell(
+            channelIdx: ch,
+            channels: channels,
+            isValidChannel: ch < _device.channelCount,
+            isSelected: ch == _selectedChannel,
+          ),
         );
-      },
+      }).toList(),
+    );
+
+    return Row(
+      children: <Widget>[
+        Expanded(
+          flex: 1,
+          child: dualOnLeft ? dualLensCell : othersColumn,
+        ),
+        Expanded(
+          flex: 1,
+          child: dualOnLeft ? othersColumn : dualLensCell,
+        ),
+      ],
     );
   }
 
-  /// Constrói mosaico dividindo a lente dupla em duas células 16:9 limpas (superior e inferior).
+  /// Constrói mosaico dividindo a lente dupla em duas células 16:9 limpas (superior e inferior),
+  /// compondo exatamente uma grade 2x2 sem células vazias.
   Widget _buildSplitDualLensGrid(
     List<int> pageChannels,
     List<ChannelEntity> channels,
@@ -984,16 +993,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   subLens: DualSubLens.top,
                 ),
               ),
-              Expanded(
-                child: others.length > 1
-                    ? _buildVideoCell(
-                        channelIdx: others[1],
-                        channels: channels,
-                        isValidChannel: others[1] < _device.channelCount,
-                        isSelected: others[1] == _selectedChannel,
-                      )
-                    : const SizedBox(),
-              ),
             ],
           ),
         ),
@@ -1001,12 +1000,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
           child: Row(
             children: <Widget>[
               Expanded(
-                child: others.length > 2
+                child: others.length > 1
                     ? _buildVideoCell(
-                        channelIdx: others[2],
+                        channelIdx: others[1],
                         channels: channels,
-                        isValidChannel: others[2] < _device.channelCount,
-                        isSelected: others[2] == _selectedChannel,
+                        isValidChannel: others[1] < _device.channelCount,
+                        isSelected: others[1] == _selectedChannel,
                       )
                     : const SizedBox(),
               ),
@@ -1018,24 +1017,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   isSelected: dualLensChannel == _selectedChannel,
                   subLens: DualSubLens.bottom,
                 ),
-              ),
-              Expanded(
-                child: others.length > 3
-                    ? _buildVideoCell(
-                        channelIdx: others[3],
-                        channels: channels,
-                        isValidChannel: others[3] < _device.channelCount,
-                        isSelected: others[3] == _selectedChannel,
-                      )
-                    : const Center(
-                        child: Text(
-                          'Sem Canal',
-                          style: TextStyle(
-                            color: Colors.white38,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
               ),
             ],
           ),
@@ -1315,25 +1296,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
         title: 'Tela Cheia',
         onTap: () => setState(() => _isFullscreen = true),
       ),
-      _MonitorFuncItem(
-        icon: Icons.tune,
-        title: 'Config NVR',
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => NvrSettingsScreen(
-                device: _device,
-                repository: widget.repository,
-                initialChannelIndex: _selectedChannel,
-              ),
-            ),
-          ).then((_) => _initSessionAndChannels());
-        },
-      ),
     ];
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -1343,9 +1309,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
             itemCount: items.length,
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 4,
-              mainAxisExtent: 68,
+              mainAxisExtent: 60,
               crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
+              mainAxisSpacing: 6,
             ),
             itemBuilder: (BuildContext context, int index) {
               final _MonitorFuncItem item = items[index];
@@ -1365,14 +1331,14 @@ class _MonitorScreenState extends State<MonitorScreen> {
                         color: item.isSelected
                             ? XmeyeColors.primary
                             : XmeyeColors.textPrimary,
-                        size: 24,
+                        size: 22,
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 3),
                       Text(
                         item.title,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 10.5,
                           fontWeight: item.isSelected
                               ? FontWeight.w600
                               : FontWeight.normal,
@@ -1387,7 +1353,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
               );
             },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           _buildQuickChannelSwitcher(channels),
         ],
       ),
@@ -1409,7 +1375,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
         _gridCount = 1;
         _currentPage = safeChannel;
       } else if (_gridCount > 1) {
-        _currentPage = safeChannel ~/ _gridCount;
+        _currentPage = _pageIndexForChannel(safeChannel);
       }
     });
     _syncVisiblePlayers();
@@ -1449,7 +1415,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: XmeyeColors.divider, width: 0.8),
       ),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -1457,8 +1423,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
           Row(
             children: <Widget>[
               Container(
-                width: 24,
-                height: 24,
+                width: 22,
+                height: 22,
                 decoration: BoxDecoration(
                   color: XmeyeColors.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(6),
@@ -1466,14 +1432,14 @@ class _MonitorScreenState extends State<MonitorScreen> {
                 child: const Icon(
                   Icons.view_carousel_rounded,
                   color: XmeyeColors.primary,
-                  size: 16,
+                  size: 15,
                 ),
               ),
               const SizedBox(width: 8),
               const Text(
                 'Troca Rápida de Canal',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.bold,
                   color: XmeyeColors.textPrimary,
                 ),
@@ -1488,7 +1454,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                 child: Text(
                   '${_selectedChannel + 1} de ${channels.length}',
                   style: const TextStyle(
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w600,
                     color: XmeyeColors.textSecondary,
                   ),
@@ -1498,25 +1464,25 @@ class _MonitorScreenState extends State<MonitorScreen> {
               // Botão Canal Anterior
               IconButton(
                 tooltip: 'Canal Anterior (Passo)',
-                icon: const Icon(Icons.chevron_left_rounded),
+                icon: const Icon(Icons.chevron_left_rounded, size: 20),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 onPressed: () => _stepChannel(-1),
               ),
               // Botão Próximo Canal
               IconButton(
                 tooltip: 'Próximo Canal (Passo)',
-                icon: const Icon(Icons.chevron_right_rounded),
+                icon: const Icon(Icons.chevron_right_rounded, size: 20),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 onPressed: () => _stepChannel(1),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           // Carrossel Horizontal de Cards de Câmeras
           SizedBox(
-            height: 72,
+            height: 66,
             child: ListView.separated(
               controller: _channelScrollController,
               scrollDirection: Axis.horizontal,
@@ -1538,8 +1504,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   borderRadius: BorderRadius.circular(8),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
-                    width: 140,
-                    padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+                    width: 136,
+                    padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
                     decoration: BoxDecoration(
                       color: isSelected
                           ? XmeyeColors.primary.withValues(alpha: 0.1)

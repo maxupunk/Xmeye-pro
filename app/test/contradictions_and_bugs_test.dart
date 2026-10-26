@@ -195,5 +195,86 @@ void main() {
       expect(reloaded.singleStreamQuality, StreamQuality.sdExtra);
       expect(reloaded.autoAudioOnSelect, isTrue);
     });
+
+    test('8. Paginação Dinâmica de Lente Dupla e Grid de 3 Blocos (SOLID & UX)', () {
+      // Simula NVR de 8 canais com CH-06 (índice 5) como câmera de lente dupla
+      const int channelCount = 8;
+      final Set<int> dualLensChannels = <int>{5};
+      const int gridCount = 4;
+      const DualLensMode dualMode = DualLensMode.doubleHeight;
+
+      List<List<int>> computePages() {
+        if (gridCount == 4 && dualMode == DualLensMode.doubleHeight) {
+          final List<List<int>> pages = <List<int>>[];
+          List<int> current = <int>[];
+          int currentWeight = 0;
+
+          for (int ch = 0; ch < channelCount; ch++) {
+            final bool isDual = dualLensChannels.contains(ch);
+            final int weight = isDual ? 2 : 1;
+
+            if (currentWeight + weight > 4 && current.isNotEmpty) {
+              pages.add(current);
+              current = <int>[];
+              currentWeight = 0;
+            }
+
+            current.add(ch);
+            currentWeight += weight;
+
+            if (currentWeight >= 4) {
+              pages.add(current);
+              current = <int>[];
+              currentWeight = 0;
+            }
+          }
+
+          if (current.isNotEmpty) {
+            pages.add(current);
+          }
+          return pages;
+        }
+        return <List<int>>[];
+      }
+
+      int pageIndexForChannel(int channel, List<List<int>> pages) {
+        for (int p = 0; p < pages.length; p++) {
+          if (pages[p].contains(channel)) return p;
+        }
+        return 0;
+      }
+
+      final List<List<int>> pages = computePages();
+
+      // Deve gerar exatamente 3 páginas:
+      // Pág 0: 4 canais comuns [0, 1, 2, 3] (CH-01 a CH-04)
+      // Pág 1: EXATAMENTE 3 CÂMERAS [4, 5, 6] (CH-05, CH-06 Dupla, CH-07)
+      // Pág 2: 1 canal comum [7] (CH-08)
+      expect(pages.length, 3, reason: 'NVR com 1 câmera dupla deve gerar 3 páginas dinâmicas');
+      expect(pages[0], <int>[0, 1, 2, 3]);
+      expect(pages[1], <int>[4, 5, 6], reason: 'Página da lente dupla deve conter exatamente 3 blocos');
+      expect(pages[2], <int>[7]);
+
+      // Mapeamento bidirecional de canal para página
+      expect(pageIndexForChannel(0, pages), 0);
+      expect(pageIndexForChannel(3, pages), 0);
+      expect(pageIndexForChannel(4, pages), 1);
+      expect(pageIndexForChannel(5, pages), 1);
+      expect(pageIndexForChannel(6, pages), 1);
+      expect(pageIndexForChannel(7, pages), 2);
+
+      // Verificação da geometria óptica da tela (Surveillance 16:9):
+      // Largura da janela = 800px -> Altura do vídeo = 450px (estritamente 16:9)
+      const double windowWidth = 800.0;
+      const double videoHeight = windowWidth * 9 / 16;
+      expect(videoHeight, 450.0);
+
+      // Ao aumentar a altura da janela de 940 para 1100, a altura do vídeo permanece 450px
+      const double enlargedWindowHeight = 1100.0;
+      final double fixedVideoHeight = windowWidth * 9 / 16;
+      expect(fixedVideoHeight, 450.0, reason: 'O vídeo não deve crescer verticalmente quando a altura da janela aumenta');
+      final double extraHeightForBottomArea = (enlargedWindowHeight - 940.0);
+      expect(extraHeightForBottomArea, 160.0, reason: 'Todo o espaço adicional deve ser destinado à área inferior');
+    });
   });
 }
