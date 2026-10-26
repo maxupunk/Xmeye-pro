@@ -14,6 +14,7 @@ import '../../data/repositories/local_device_repository.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
+import 'nvr_settings_screen.dart';
 import 'playback_screen.dart';
 
 /// Identificador de qual metade da lente dupla está sendo exibida quando dividida.
@@ -555,6 +556,21 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   ),
                 ),
                 IconButton(
+                  tooltip: 'Configurações do NVR',
+                  icon: const Icon(Icons.tune),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => NvrSettingsScreen(
+                          device: _device,
+                          repository: widget.repository,
+                          initialChannelIndex: _selectedChannel,
+                        ),
+                      ),
+                    ).then((_) => _initSessionAndChannels());
+                  },
+                ),
+                IconButton(
                   tooltip: 'Tela Cheia',
                   icon: const Icon(Icons.fullscreen),
                   onPressed: () =>
@@ -699,6 +715,21 @@ class _MonitorScreenState extends State<MonitorScreen> {
                     isActive: _showPtzPanel,
                     onTap: () =>
                         setState(() => _showPtzPanel = !_showPtzPanel),
+                  ),
+                  _buildCenterAction(
+                    icon: Icons.tune,
+                    label: 'Config NVR',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => NvrSettingsScreen(
+                            device: _device,
+                            repository: widget.repository,
+                            initialChannelIndex: _selectedChannel,
+                          ),
+                        ),
+                      ).then((_) => _initSessionAndChannels());
+                    },
                   ),
                   _buildCenterAction(
                     icon: Icons.refresh,
@@ -1283,6 +1314,21 @@ class _MonitorScreenState extends State<MonitorScreen> {
         icon: Icons.fullscreen,
         title: 'Tela Cheia',
         onTap: () => setState(() => _isFullscreen = true),
+      ),
+      _MonitorFuncItem(
+        icon: Icons.tune,
+        title: 'Config NVR',
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => NvrSettingsScreen(
+                device: _device,
+                repository: widget.repository,
+                initialChannelIndex: _selectedChannel,
+              ),
+            ),
+          ).then((_) => _initSessionAndChannels());
+        },
       ),
     ];
 

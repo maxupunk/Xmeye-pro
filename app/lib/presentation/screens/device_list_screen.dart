@@ -7,6 +7,7 @@ import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
 import 'add_device_screen.dart';
 import 'monitor_screen.dart';
+import 'nvr_settings_screen.dart';
 import 'playback_screen.dart';
 
 /// Tela principal de lista de dispositivos locais replicando `DeviceListFragment`
@@ -196,6 +197,23 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     final DeviceEntity updated = device.copyWith(channels: updatedChannels);
     await widget.repository.saveDevice(updated);
     await _loadSavedDevices();
+  }
+
+  void _openNvrSettings(
+    DeviceEntity device, {
+    int initialChannel = 0,
+    int initialTab = 0,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NvrSettingsScreen(
+          device: device,
+          repository: widget.repository,
+          initialChannelIndex: initialChannel,
+          initialTabIndex: initialTab,
+        ),
+      ),
+    ).then((_) => _loadSavedDevices());
   }
 
   @override
@@ -446,6 +464,15 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                       color: XmeyeColors.primary,
                     ),
                     onPressed: () => _openPlayback(device),
+                  ),
+                  IconButton(
+                    tooltip: 'Configurações do NVR (Encode, Disco, Movimento, Rede)',
+                    icon: const Icon(
+                      Icons.tune,
+                      color: XmeyeColors.primary,
+                      size: 22,
+                    ),
+                    onPressed: () => _openNvrSettings(device),
                   ),
                   IconButton(
                     tooltip: 'Editar Credenciais / IP',
@@ -775,6 +802,24 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     onPressed: () => _openPlayback(
                       device,
                       initialChannel: ch.index,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Configurar Canal (${ch.codeLabel})',
+                    icon: const Icon(
+                      Icons.settings_outlined,
+                      size: 18,
+                      color: XmeyeColors.textSecondary,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    onPressed: () => _openNvrSettings(
+                      device,
+                      initialChannel: ch.index,
+                      initialTab: 1,
                     ),
                   ),
                 ],

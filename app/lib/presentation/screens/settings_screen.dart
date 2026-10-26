@@ -7,6 +7,7 @@ import '../../core/theme/xmeye_theme.dart';
 import '../../data/repositories/local_device_repository.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
+import 'nvr_settings_screen.dart';
 
 /// Tela completa de Configurações, Informações do Programa e Dados do Criador.
 class SettingsScreen extends StatefulWidget {
@@ -25,6 +26,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   AppSettingsEntity _settings = const AppSettingsEntity();
+  List<DeviceEntity> _devices = <DeviceEntity>[];
   bool _isLoading = true;
   String _snapshotsPath = '';
   int _snapshotCount = 0;
@@ -40,16 +42,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final AppSettingsEntity s = await widget.repository.loadSettings();
     final Directory dir = await widget.repository.getSnapshotsDirectory();
     final List<File> snapshots = await widget.repository.listSnapshots();
+    final List<DeviceEntity> devs = await widget.repository.loadDevices();
 
     if (!mounted) {
       return;
     }
     setState(() {
       _settings = s;
+      _devices = devs;
       _snapshotsPath = dir.path;
       _snapshotCount = snapshots.length;
       _isLoading = false;
     });
+  }
+
+  void _openNvrSettings(DeviceEntity dev) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NvrSettingsScreen(
+          device: dev,
+          repository: widget.repository,
+        ),
+      ),
+    ).then((_) => _loadAll());
   }
 
   Future<void> _updateSettings(AppSettingsEntity newSettings) async {
@@ -142,6 +157,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _buildAppHeaderCard(),
                 const SizedBox(height: 12),
                 _buildCreatorCard(),
+                const SizedBox(height: 12),
+                _buildNvrDevicesSection(),
                 const SizedBox(height: 12),
                 _buildMonitorPreferencesCard(),
                 const SizedBox(height: 12),
@@ -305,6 +322,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNvrDevicesSection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: const <Widget>[
+                Icon(Icons.dns_rounded, color: XmeyeColors.primary, size: 22),
+                SizedBox(width: 8),
+                Text(
+                  'Configurações Remotas do NVR (Hardware)',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: XmeyeColors.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Gerencie diretamente as definições internas do gravador (Codificação de Vídeo, Detecção de Movimento, Gravação em HD, Formatação de Disco, Sincronização de Relógio e Rede IP).',
+              style: TextStyle(fontSize: 12.5, color: XmeyeColors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 8),
+            if (_devices.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Nenhum NVR adicionado ainda. Adicione um dispositivo na aba "Dispositivos".',
+                  style: TextStyle(fontSize: 13, color: XmeyeColors.textSecondary),
+                ),
+              )
+            else
+              ..._devices.map((DeviceEntity dev) {
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.dvr, color: XmeyeColors.primary),
+                  title: Text(
+                    dev.name,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '${dev.host}:${dev.tcpPort} • ${dev.channelCount} canais • ${dev.deviceType}',
+                  ),
+                  trailing: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    ),
+                    onPressed: () => _openNvrSettings(dev),
+                    icon: const Icon(Icons.tune, size: 18),
+                    label: const Text('Configurar NVR'),
+                  ),
+                );
+              }),
           ],
         ),
       ),
