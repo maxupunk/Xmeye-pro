@@ -1,4 +1,5 @@
 import '../../core/utils/result.dart';
+import '../entities/app_settings_entity.dart';
 import '../entities/device_entity.dart';
 
 /// Contrato de persistência local de dispositivos e preferências (Princípio DIP - SOLID).
@@ -8,6 +9,8 @@ abstract interface class IDeviceRepository {
   Future<void> deleteDevice(String deviceId);
   Future<int> loadPreferredGridCount();
   Future<void> savePreferredGridCount(int count);
+  Future<AppSettingsEntity> loadSettings();
+  Future<void> saveSettings(AppSettingsEntity settings);
 }
 
 /// Contrato de busca de dispositivos na sub-rede local (UDP 34569).

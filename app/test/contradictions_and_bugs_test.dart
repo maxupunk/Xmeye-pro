@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xmeye_local_pro/data/network/rtsp_url_builder.dart';
 import 'package:xmeye_local_pro/data/protocol/dvrip_packet.dart';
+import 'package:xmeye_local_pro/data/repositories/local_device_repository.dart';
+import 'package:xmeye_local_pro/domain/entities/app_settings_entity.dart';
 import 'package:xmeye_local_pro/domain/entities/device_entity.dart';
 
 void main() {
@@ -143,6 +146,54 @@ void main() {
         quality: StreamQuality.sdExtra,
       );
       expect(liveUrl, contains('rtsp://192.168.1.100:554/'));
+    });
+
+    test('6. Configurações da Aplicação: AppSettingsEntity serializa e valida preferências', () {
+      const AppSettingsEntity defaultSettings = AppSettingsEntity();
+      expect(defaultSettings.defaultGridCount, 4);
+      expect(defaultSettings.gridStreamQuality, StreamQuality.sdExtra);
+      expect(defaultSettings.singleStreamQuality, StreamQuality.hdMain);
+      expect(defaultSettings.dualLensMode, DualLensMode.doubleHeight);
+      expect(defaultSettings.autoAudioOnSelect, isFalse);
+
+      final AppSettingsEntity custom = defaultSettings.copyWith(
+        defaultGridCount: 9,
+        gridStreamQuality: StreamQuality.hdMain,
+        dualLensMode: DualLensMode.splitLenses,
+        autoAudioOnSelect: true,
+        dvripTimeoutSeconds: 8,
+      );
+
+      final Map<String, dynamic> json = custom.toJson();
+      final AppSettingsEntity restored = AppSettingsEntity.fromJson(json);
+
+      expect(restored.defaultGridCount, 9);
+      expect(restored.gridStreamQuality, StreamQuality.hdMain);
+      expect(restored.dualLensMode, DualLensMode.splitLenses);
+      expect(restored.autoAudioOnSelect, isTrue);
+      expect(restored.dvripTimeoutSeconds, 8);
+    });
+
+    test('7. Persistência de Configurações no LocalDeviceRepository', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final LocalDeviceRepository repo = LocalDeviceRepository();
+
+      // Carrega inicial
+      final AppSettingsEntity initial = await repo.loadSettings();
+      expect(initial.defaultGridCount, 4);
+
+      // Salva customizado
+      final AppSettingsEntity modified = initial.copyWith(
+        defaultGridCount: 16,
+        singleStreamQuality: StreamQuality.sdExtra,
+        autoAudioOnSelect: true,
+      );
+      await repo.saveSettings(modified);
+
+      final AppSettingsEntity reloaded = await repo.loadSettings();
+      expect(reloaded.defaultGridCount, 16);
+      expect(reloaded.singleStreamQuality, StreamQuality.sdExtra);
+      expect(reloaded.autoAudioOnSelect, isTrue);
     });
   });
 }

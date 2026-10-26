@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/utils/result.dart';
+import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
 
@@ -13,6 +14,7 @@ import '../../domain/repositories/i_device_repository.dart';
 class LocalDeviceRepository implements IDeviceRepository {
   static const String _devicesPrefsKey = 'xmeye_local_devices_v1';
   static const String _gridCountPrefsKey = 'xmeye_local_grid_count_v1';
+  static const String _settingsPrefsKey = 'xmeye_local_settings_v1';
 
   @override
   Future<List<DeviceEntity>> loadDevices() async {
@@ -81,6 +83,38 @@ class LocalDeviceRepository implements IDeviceRepository {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setInt(_gridCountPrefsKey, count);
+      // Mantém sincronizado com as configurações gerais
+      final AppSettingsEntity currentSettings = await loadSettings();
+      await saveSettings(currentSettings.copyWith(defaultGridCount: count));
+    } catch (_) {}
+  }
+
+  @override
+  Future<AppSettingsEntity> loadSettings() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? rawJson = prefs.getString(_settingsPrefsKey);
+      if (rawJson == null || rawJson.trim().isEmpty) {
+        // Se ainda não salvou settings completo mas salvou o gridCount antigo:
+        final int oldGrid = prefs.getInt(_gridCountPrefsKey) ?? 4;
+        return AppSettingsEntity(defaultGridCount: oldGrid);
+      }
+      final Object? decoded = jsonDecode(rawJson);
+      if (decoded is Map<String, dynamic>) {
+        return AppSettingsEntity.fromJson(decoded);
+      }
+      return const AppSettingsEntity();
+    } catch (_) {
+      return const AppSettingsEntity();
+    }
+  }
+
+  @override
+  Future<void> saveSettings(AppSettingsEntity settings) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_settingsPrefsKey, jsonEncode(settings.toJson()));
+      await prefs.setInt(_gridCountPrefsKey, settings.defaultGridCount);
     } catch (_) {}
   }
 
@@ -160,6 +194,26 @@ class LocalDeviceRepository implements IDeviceRepository {
       return withDates.map((item) => item.file).toList();
     } catch (_) {
       return <File>[];
+    }
+  }
+
+  /// Remove todas as fotos do álbum local (limpeza de armazenamento).
+  Future<int> clearSnapshots() async {
+    try {
+      final Directory dir = await getSnapshotsDirectory();
+      final List<FileSystemEntity> entities = await dir.list().toList();
+      int deleted = 0;
+      for (final FileSystemEntity entity in entities) {
+        if (entity is File && entity.path.toLowerCase().endsWith('.png')) {
+          try {
+            await entity.delete();
+            deleted++;
+          } catch (_) {}
+        }
+      }
+      return deleted;
+    } catch (_) {
+      return 0;
     }
   }
 }

@@ -11,16 +11,10 @@ import '../../core/utils/result.dart';
 import '../../data/network/dvrip_client.dart';
 import '../../data/network/rtsp_url_builder.dart';
 import '../../data/repositories/local_device_repository.dart';
+import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
 import 'playback_screen.dart';
-
-/// Modo de exibição para canais com 2 câmeras (lente dupla / sensor empilhado).
-enum DualLensMode {
-  doubleHeight, // Célula com o dobro de altura no mosaico (RowSpan = 2)
-  splitLenses,  // Divide em duas células 16:9 individuais (superior e inferior)
-  naturalFit,   // Proporção nativa ajustada dentro da célula padrão (BoxFit.contain)
-}
 
 /// Identificador de qual metade da lente dupla está sendo exibida quando dividida.
 enum DualSubLens {
@@ -118,9 +112,18 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   Future<void> _initSessionAndChannels() async {
+    final AppSettingsEntity settings = await widget.repository.loadSettings();
+    if (mounted) {
+      setState(() {
+        _dualLensMode = settings.dualLensMode;
+        _isMuted = !settings.autoAudioOnSelect;
+      });
+    }
+
     final DvripClient client = DvripClient(
       host: _device.host,
       port: _device.tcpPort,
+      timeout: Duration(seconds: settings.dvripTimeoutSeconds),
     );
     final Result<DvripSessionInfo> res = await client.loginAndFetchInfo(
       username: _device.username,
@@ -198,24 +201,27 @@ class _MonitorScreenState extends State<MonitorScreen> {
       await p?.dispose();
     }
 
-    // Abre os canais visíveis e sincroniza a qualidade adequada (HD em 1 tela, SD no mosaico)
+    // Abre os canais visíveis e sincroniza a qualidade adequada (definida nas Configurações)
+    final AppSettingsEntity settings = await widget.repository.loadSettings();
     for (final int ch in visible) {
       final StreamQuality defaultQuality = _gridCount == 1
-          ? StreamQuality.hdMain
-          : StreamQuality.sdExtra;
+          ? settings.singleStreamQuality
+          : settings.gridStreamQuality;
       final StreamQuality currentQuality =
           _channelQualities[ch] ?? defaultQuality;
 
       final bool isRunning = _players.containsKey(ch);
       final bool isOpening = _openingChannels.contains(ch);
       final bool needsQualitySwitch = isRunning &&
-          ((_gridCount == 1 && currentQuality != StreamQuality.hdMain) ||
-              (_gridCount > 1 && currentQuality == StreamQuality.hdMain));
+          ((_gridCount == 1 &&
+                  currentQuality != settings.singleStreamQuality) ||
+              (_gridCount > 1 &&
+                  currentQuality != settings.gridStreamQuality));
 
       if ((!isRunning && !isOpening) || needsQualitySwitch) {
         final StreamQuality nextQuality = _gridCount == 1
-            ? StreamQuality.hdMain
-            : StreamQuality.sdExtra;
+            ? settings.singleStreamQuality
+            : settings.gridStreamQuality;
         _channelQualities[ch] = nextQuality;
         unawaited(_openChannelStream(ch, nextQuality));
       }
