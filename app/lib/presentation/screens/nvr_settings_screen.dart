@@ -38,6 +38,20 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
   bool _isConnected = false;
   String? _errorMessage;
 
+  // Estado de carregamento e erros individuais por aba
+  bool _isLoadingStorage = false;
+  bool _isLoadingNetwork = false;
+  bool _isLoadingClock = false;
+  bool _isLoadingChannel = false;
+  String? _storageError;
+  String? _networkError;
+  String? _clockError;
+  String? _channelError;
+
+  // Relógio dinâmico em tempo real
+  DateTime? _liveClockDateTime;
+  Timer? _clockTickerTimer;
+
   // Estado de canal selecionado para as abas por-canal (Encode, Motion, Record)
   late int _selectedChannel;
 
@@ -102,6 +116,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
 
   @override
   void dispose() {
+    _clockTickerTimer?.cancel();
     _tabController.dispose();
     _hostNameController.dispose();
     _hostIpController.dispose();
@@ -144,58 +159,37 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       _channelTitles = info.channels.map((ChannelEntity c) => c.name).toList();
       _initTitleControllers();
 
-      // Carrega dados gerais em paralelo
-      final List<dynamic> results = await Future.wait<dynamic>(<Future<dynamic>>[
-        _client.fetchNvrSystemInfo(),
-        _client.fetchGeneralConfig(),
-        _client.fetchStorageInfo(),
-        _client.fetchNetworkConfig(),
-        _client.fetchDeviceTime(),
-        _client.fetchChannelEncodeConfig(_selectedChannel),
-        _client.fetchMotionDetectConfig(_selectedChannel),
-        _client.fetchRecordConfig(_selectedChannel),
-      ]);
-
       if (!mounted) return;
 
       setState(() {
         _isConnecting = false;
         _isConnected = true;
-
-        if (results[0] is Success<NvrSystemInfo>) {
-          _systemInfo = (results[0] as Success<NvrSystemInfo>).value;
-        }
-        if (results[1] is Success<NvrGeneralConfig>) {
-          _generalConfig = (results[1] as Success<NvrGeneralConfig>).value;
-        }
-        if (results[2] is Success<NvrStorageInfo>) {
-          _storageInfo = (results[2] as Success<NvrStorageInfo>).value;
-        }
-        if (results[3] is Success<NvrNetworkConfig>) {
-          _networkConfig = (results[3] as Success<NvrNetworkConfig>).value;
-          _hostNameController.text = _networkConfig!.hostName;
-          _hostIpController.text = _networkConfig!.hostIp;
-          _submaskController.text = _networkConfig!.submask;
-          _gatewayController.text = _networkConfig!.gateway;
-          _tcpPortController.text = _networkConfig!.tcpPort.toString();
-          _httpPortController.text = _networkConfig!.httpPort.toString();
-        }
-        if (results[4] is Success<String>) {
-          _deviceClockTime = (results[4] as Success<String>).value;
-        }
-        if (results[5] is Success<NvrChannelEncodeConfig>) {
-          _encodeConfigs[_selectedChannel] =
-              (results[5] as Success<NvrChannelEncodeConfig>).value;
-        }
-        if (results[6] is Success<NvrMotionDetectConfig>) {
-          _motionConfigs[_selectedChannel] =
-              (results[6] as Success<NvrMotionDetectConfig>).value;
-        }
-        if (results[7] is Success<NvrRecordConfig>) {
-          _recordConfigs[_selectedChannel] =
-              (results[7] as Success<NvrRecordConfig>).value;
-        }
       });
+
+      // 1. Informações básicas e relógio
+      final Result<NvrSystemInfo> sysRes = await _client.fetchNvrSystemInfo();
+      if (sysRes is Success<NvrSystemInfo> && mounted) {
+        setState(() => _systemInfo = sysRes.value);
+      }
+
+      final Result<NvrGeneralConfig> genRes = await _client.fetchGeneralConfig();
+      if (genRes is Success<NvrGeneralConfig> && mounted) {
+        setState(() => _generalConfig = genRes.value);
+      }
+
+      final Result<String> clockRes = await _client.fetchDeviceTime();
+      if (clockRes is Success<String> && mounted) {
+        _updateClockFromNvr(clockRes.value);
+      }
+
+      // 2. Discos e armazenamento
+      await _reloadStorage();
+
+      // 3. Rede IP
+      await _reloadNetwork();
+
+      // 4. Parâmetros do canal selecionado
+      await _loadChannelConfigs(_selectedChannel);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -204,6 +198,95 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
           _errorMessage = 'Erro ao comunicar com o NVR: $e';
         });
       }
+    }
+  }
+
+  void _updateClockFromNvr(String timeStr) {
+    _clockTickerTimer?.cancel();
+    _deviceClockTime = timeStr;
+    _liveClockDateTime = DateTime.tryParse(timeStr.replaceAll('/', '-'));
+    _clockTickerTimer =
+        Timer.periodic(const Duration(seconds: 1), (Timer timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_liveClockDateTime != null) {
+        setState(() {
+          _liveClockDateTime =
+              _liveClockDateTime!.add(const Duration(seconds: 1));
+          _deviceClockTime = _formatDateTime(_liveClockDateTime!);
+        });
+      }
+    });
+    setState(() {});
+  }
+
+  static String _formatDateTime(DateTime dt) {
+    final String y = dt.year.toString().padLeft(4, '0');
+    final String m = dt.month.toString().padLeft(2, '0');
+    final String d = dt.day.toString().padLeft(2, '0');
+    final String hh = dt.hour.toString().padLeft(2, '0');
+    final String mm = dt.minute.toString().padLeft(2, '0');
+    final String ss = dt.second.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm:$ss';
+  }
+
+  Future<void> _reloadClock() async {
+    setState(() {
+      _isLoadingClock = true;
+      _clockError = null;
+    });
+    final Result<String> res = await _client.fetchDeviceTime();
+    if (mounted) {
+      setState(() => _isLoadingClock = false);
+      if (res is Success<String>) {
+        _updateClockFromNvr(res.value);
+      } else {
+        setState(() => _clockError = res.errorOrNull ?? 'Falha ao ler relógio.');
+      }
+    }
+  }
+
+  Future<void> _reloadStorage() async {
+    setState(() {
+      _isLoadingStorage = true;
+      _storageError = null;
+    });
+    final Result<NvrStorageInfo> res = await _client.fetchStorageInfo();
+    if (mounted) {
+      setState(() {
+        _isLoadingStorage = false;
+        if (res is Success<NvrStorageInfo>) {
+          _storageInfo = res.value;
+        } else {
+          _storageError = res.errorOrNull ?? 'Falha ao consultar discos.';
+        }
+      });
+    }
+  }
+
+  Future<void> _reloadNetwork() async {
+    setState(() {
+      _isLoadingNetwork = true;
+      _networkError = null;
+    });
+    final Result<NvrNetworkConfig> res = await _client.fetchNetworkConfig();
+    if (mounted) {
+      setState(() {
+        _isLoadingNetwork = false;
+        if (res is Success<NvrNetworkConfig>) {
+          _networkConfig = res.value;
+          _hostNameController.text = _networkConfig!.hostName;
+          _hostIpController.text = _networkConfig!.hostIp;
+          _submaskController.text = _networkConfig!.submask;
+          _gatewayController.text = _networkConfig!.gateway;
+          _tcpPortController.text = _networkConfig!.tcpPort.toString();
+          _httpPortController.text = _networkConfig!.httpPort.toString();
+        } else {
+          _networkError = res.errorOrNull ?? 'Falha ao consultar rede.';
+        }
+      });
     }
   }
 
@@ -218,39 +301,43 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
   }
 
   Future<void> _loadChannelConfigs(int channel) async {
-    setState(() => _selectedChannel = channel);
-
-    final List<dynamic> res = await Future.wait<dynamic>(<Future<dynamic>>[
-      if (!_encodeConfigs.containsKey(channel))
-        _client.fetchChannelEncodeConfig(channel)
-      else
-        Future<dynamic>.value(null),
-      if (!_motionConfigs.containsKey(channel))
-        _client.fetchMotionDetectConfig(channel)
-      else
-        Future<dynamic>.value(null),
-      if (!_recordConfigs.containsKey(channel))
-        _client.fetchRecordConfig(channel)
-      else
-        Future<dynamic>.value(null),
-    ]);
-
-    if (!mounted) return;
-
     setState(() {
-      if (res[0] is Success<NvrChannelEncodeConfig>) {
-        _encodeConfigs[channel] =
-            (res[0] as Success<NvrChannelEncodeConfig>).value;
-      }
-      if (res[1] is Success<NvrMotionDetectConfig>) {
-        _motionConfigs[channel] =
-            (res[1] as Success<NvrMotionDetectConfig>).value;
-      }
-      if (res[2] is Success<NvrRecordConfig>) {
-        _recordConfigs[channel] =
-            (res[2] as Success<NvrRecordConfig>).value;
-      }
+      _selectedChannel = channel;
+      _isLoadingChannel = true;
+      _channelError = null;
     });
+
+    try {
+      if (!_encodeConfigs.containsKey(channel)) {
+        final Result<NvrChannelEncodeConfig> res =
+            await _client.fetchChannelEncodeConfig(channel);
+        if (res is Success<NvrChannelEncodeConfig> && mounted) {
+          setState(() => _encodeConfigs[channel] = res.value);
+        }
+      }
+
+      if (!_motionConfigs.containsKey(channel)) {
+        final Result<NvrMotionDetectConfig> res =
+            await _client.fetchMotionDetectConfig(channel);
+        if (res is Success<NvrMotionDetectConfig> && mounted) {
+          setState(() => _motionConfigs[channel] = res.value);
+        }
+      }
+
+      if (!_recordConfigs.containsKey(channel)) {
+        final Result<NvrRecordConfig> res =
+            await _client.fetchRecordConfig(channel);
+        if (res is Success<NvrRecordConfig> && mounted) {
+          setState(() => _recordConfigs[channel] = res.value);
+        }
+      }
+    } catch (e) {
+      _channelError = 'Erro ao carregar canal ${channel + 1}: $e';
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingChannel = false);
+      }
+    }
   }
 
   void _showFeedback(String message, {bool isError = false}) {
@@ -564,12 +651,27 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       children: <Widget>[
         _buildChannelSelectorHeader(),
         const SizedBox(height: 12),
-        if (enc == null)
-          const Center(
-            child: Padding(
-              padding: EdgeInsets.all(32),
-              child: CircularProgressIndicator(),
+        if (_isLoadingChannel && enc == null)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Center(
+              child: Column(
+                children: <Widget>[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Carregando codificação do Canal ${_selectedChannel + 1}...',
+                    style: const TextStyle(color: XmeyeColors.textSecondary),
+                  ),
+                ],
+              ),
             ),
+          )
+        else if (enc == null)
+          _buildErrorRetryWidget(
+            message: _channelError ??
+                'Não foi possível obter os parâmetros de codificação do Canal ${_selectedChannel + 1}.',
+            onRetry: () => _loadChannelConfigs(_selectedChannel),
           )
         else ...<Widget>[
           Card(
@@ -784,12 +886,27 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       children: <Widget>[
         _buildChannelSelectorHeader(),
         const SizedBox(height: 12),
-        if (mot == null)
-          const Center(
-            child: Padding(
-              padding: EdgeInsets.all(32),
-              child: CircularProgressIndicator(),
+        if (_isLoadingChannel && mot == null)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Center(
+              child: Column(
+                children: <Widget>[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Carregando detecção de movimento do Canal ${_selectedChannel + 1}...',
+                    style: const TextStyle(color: XmeyeColors.textSecondary),
+                  ),
+                ],
+              ),
             ),
+          )
+        else if (mot == null)
+          _buildErrorRetryWidget(
+            message: _channelError ??
+                'Não foi possível obter a detecção de movimento do Canal ${_selectedChannel + 1}.',
+            onRetry: () => _loadChannelConfigs(_selectedChannel),
           )
         else ...<Widget>[
           Card(
@@ -943,12 +1060,27 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       children: <Widget>[
         _buildChannelSelectorHeader(),
         const SizedBox(height: 12),
-        if (rec == null)
-          const Center(
-            child: Padding(
-              padding: EdgeInsets.all(32),
-              child: CircularProgressIndicator(),
+        if (_isLoadingChannel && rec == null)
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Center(
+              child: Column(
+                children: <Widget>[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Carregando parâmetros de gravação do Canal ${_selectedChannel + 1}...',
+                    style: const TextStyle(color: XmeyeColors.textSecondary),
+                  ),
+                ],
+              ),
             ),
+          )
+        else if (rec == null)
+          _buildErrorRetryWidget(
+            message: _channelError ??
+                'Não foi possível obter os parâmetros de gravação do Canal ${_selectedChannel + 1}.',
+            onRetry: () => _loadChannelConfigs(_selectedChannel),
           )
         else ...<Widget>[
           Card(
@@ -1093,116 +1225,261 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Row(
-                  children: <Widget>[
-                    Icon(Icons.pie_chart_outline, color: XmeyeColors.primary),
-                    SizedBox(width: 8),
-                    Text(
-                      'Visão Geral do HD do NVR',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                  ],
-                ),
-                const Divider(height: 20),
-                if (st == null || st.partitions.isEmpty)
-                  const Text('Nenhum disco rígido reportado pelo NVR.')
-                else ...<Widget>[
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: <Widget>[
-                      Text(
-                        'Capacidade Total: ${st.totalFormatted}',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        'Uso: ${st.usedPercent.toStringAsFixed(1)}%',
-                        style: const TextStyle(
-                          color: XmeyeColors.primary,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: (st.usedPercent / 100.0).clamp(0.0, 1.0),
-                      minHeight: 12,
-                      backgroundColor: Colors.grey.shade300,
-                      valueColor: const AlwaysStoppedAnimation<Color>(XmeyeColors.primary),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: <Widget>[
-                      Text(
-                        'Livre: ${st.freeFormatted}',
-                        style: const TextStyle(color: XmeyeColors.textSecondary, fontSize: 13),
-                      ),
-                      const Text(
-                        'Status: Normal / Gravando',
-                        style: TextStyle(color: XmeyeColors.onlineGreen, fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                    ],
+        if (_isLoadingStorage && st == null)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(
+              child: Column(
+                children: <Widget>[
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text(
+                    'Consultando armazenamento e discos do NVR...',
+                    style: TextStyle(color: XmeyeColors.textSecondary),
                   ),
                 ],
-              ],
+              ),
             ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (st != null)
-          ...st.partitions.where((NvrStoragePartition p) => p.totalSpaceMb > 0).map((NvrStoragePartition p) {
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
+          )
+        else if (_storageError != null && st == null)
+          _buildErrorRetryWidget(
+            message: 'Erro ao consultar discos: $_storageError',
+            onRetry: _reloadStorage,
+          )
+        else ...<Widget>[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      const Row(
+                        children: <Widget>[
+                          Icon(Icons.pie_chart_outline, color: XmeyeColors.primary),
+                          SizedBox(width: 8),
+                          Text(
+                            'Visão Geral do HD do NVR',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        tooltip: 'Recarregar Discos',
+                        icon: _isLoadingStorage
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.refresh, size: 20),
+                        onPressed: _isLoadingStorage ? null : _reloadStorage,
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
+                  if (st == null || st.disks.isEmpty)
+                    const Text('Nenhum disco rígido reportado pelo NVR.')
+                  else ...<Widget>[
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
-                        Icon(
-                          p.isCurrent ? Icons.disc_full : Icons.album,
-                          color: p.isCurrent ? XmeyeColors.onlineGreen : XmeyeColors.textSecondary,
-                        ),
-                        const SizedBox(width: 8),
                         Text(
-                          'Disco Físico #${p.physicalNo} • Partição #${p.partNumber}${p.isCurrent ? " (Ativa)" : ""}',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                          'Capacidade Total: ${st.totalFormatted}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          'Uso: ${st.usedPercent.toStringAsFixed(1)}%',
+                          style: const TextStyle(
+                            color: XmeyeColors.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ],
                     ),
-                    const Divider(height: 16),
-                    _buildInfoRow('Tamanho da Partição', p.totalFormatted),
-                    _buildInfoRow('Espaço Livre', p.freeFormatted),
-                    _buildInfoRow('Primeira Gravação', p.oldStartTime.isEmpty ? 'N/A' : p.oldStartTime),
-                    _buildInfoRow('Última Gravação', p.newEndTime.isEmpty ? 'N/A' : p.newEndTime),
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        style: TextButton.styleFrom(
-                          foregroundColor: XmeyeColors.recordRed,
-                        ),
-                        onPressed: () => _confirmFormatPartition(p),
-                        icon: const Icon(Icons.delete_forever, size: 18),
-                        label: const Text('Formatar Partição / Limpar Gravações'),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: (st.usedPercent / 100.0).clamp(0.0, 1.0),
+                        minHeight: 12,
+                        backgroundColor: Colors.grey.shade300,
+                        valueColor: const AlwaysStoppedAnimation<Color>(XmeyeColors.primary),
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        Text(
+                          'Livre: ${st.freeFormatted}',
+                          style: const TextStyle(color: XmeyeColors.textSecondary, fontSize: 13),
+                        ),
+                        Text(
+                          '${st.diskCount} ${st.diskCount == 1 ? "baia/disco" : "baias/discos"} • ${st.mountedDiskCount} montado',
+                          style: const TextStyle(
+                            color: XmeyeColors.onlineGreen,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (st != null) ...<Widget>[
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Text(
+                'DISCOS FÍSICOS E BAIAS INSTALADAS',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: XmeyeColors.textSecondary,
+                  letterSpacing: 0.5,
                 ),
               ),
-            );
-          }),
+            ),
+            ...st.disks.map((NvrPhysicalDisk d) {
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Icon(
+                                d.isCurrent
+                                    ? Icons.disc_full
+                                    : (d.isMounted ? Icons.album : Icons.album_outlined),
+                                color: d.isCurrent
+                                    ? XmeyeColors.onlineGreen
+                                    : (d.isMounted ? XmeyeColors.primary : Colors.orange),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Disco Físico #${d.physicalNo + 1} (Baia ${d.physicalNo})',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                              ),
+                            ],
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: d.isCurrent
+                                  ? XmeyeColors.onlineGreen.withValues(alpha: 0.12)
+                                  : (d.isMounted
+                                      ? XmeyeColors.primary.withValues(alpha: 0.12)
+                                      : Colors.orange.withValues(alpha: 0.12)),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              d.statusDescription,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: d.isCurrent
+                                    ? XmeyeColors.onlineGreen
+                                    : (d.isMounted ? XmeyeColors.primary : Colors.orange),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 16),
+                      if (d.isMounted) ...<Widget>[
+                        _buildInfoRow('Tamanho do Disco', d.totalFormatted),
+                        _buildInfoRow('Espaço Livre', d.freeFormatted),
+                        _buildInfoRow('Espaço Gravado', d.usedFormatted),
+                        if (d.primaryPartition != null) ...<Widget>[
+                          if (d.primaryPartition!.oldStartTime.isNotEmpty)
+                            _buildInfoRow('Primeira Gravação', d.primaryPartition!.oldStartTime),
+                          if (d.primaryPartition!.newEndTime.isNotEmpty)
+                            _buildInfoRow('Última Gravação', d.primaryPartition!.newEndTime),
+                        ],
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: (d.usedPercent / 100.0).clamp(0.0, 1.0),
+                            minHeight: 6,
+                            backgroundColor: Colors.grey.shade200,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              d.isCurrent ? XmeyeColors.onlineGreen : XmeyeColors.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: XmeyeColors.recordRed,
+                            ),
+                            onPressed: _isSaving ? null : () => _confirmFormatDisk(d),
+                            icon: const Icon(Icons.delete_forever, size: 18),
+                            label: const Text('Formatar Disco / Limpar Gravações'),
+                          ),
+                        ),
+                      ] else ...<Widget>[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.orange.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.orange.withValues(alpha: 0.2)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              const Row(
+                                children: <Widget>[
+                                  Icon(Icons.info_outline, size: 18, color: Colors.orange),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Disco não inicializado ou baia sem mídia montada',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'O NVR detectou esta baia física (${d.physicalNo}), porém a partição reporta 0 MB. '
+                                'Se um novo disco rígido (HDD/SSD) foi instalado nesta baia, ele deve ser formatado pelo NVR para inicializar o sistema de arquivos.',
+                                style: const TextStyle(fontSize: 12, color: XmeyeColors.textSecondary),
+                              ),
+                              const SizedBox(height: 10),
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.orange.shade700,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: _isSaving ? null : () => _confirmFormatDisk(d),
+                                icon: const Icon(Icons.format_paint, size: 16),
+                                label: const Text('Inicializar e Formatar Este Disco'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
+        ],
       ],
     );
   }
@@ -1214,93 +1491,134 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Row(
-                  children: <Widget>[
-                    Icon(Icons.router, color: XmeyeColors.primary),
-                    SizedBox(width: 8),
-                    Text(
-                      'Configurações TCP/IP do Gravador',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        if (_isLoadingNetwork && _networkConfig == null)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(
+              child: Column(
+                children: <Widget>[
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text(
+                    'Carregando parâmetros de rede do NVR...',
+                    style: TextStyle(color: XmeyeColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (_networkError != null && _networkConfig == null)
+          _buildErrorRetryWidget(
+            message: 'Erro ao carregar parâmetros de rede: $_networkError',
+            onRetry: _reloadNetwork,
+          )
+        else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      const Row(
+                        children: <Widget>[
+                          Icon(Icons.router, color: XmeyeColors.primary),
+                          SizedBox(width: 8),
+                          Text(
+                            'Configurações TCP/IP do Gravador',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        tooltip: 'Recarregar Rede',
+                        icon: _isLoadingNetwork
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.refresh, size: 20),
+                        onPressed: _isLoadingNetwork ? null : _reloadNetwork,
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
+                  TextField(
+                    controller: _hostNameController,
+                    decoration: const InputDecoration(
+                      labelText: 'Nome do Host (HostName)',
+                      prefixIcon: Icon(Icons.badge_outlined),
                     ),
-                  ],
-                ),
-                const Divider(height: 20),
-                TextField(
-                  controller: _hostNameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Nome do Host (HostName)',
-                    prefixIcon: Icon(Icons.badge_outlined),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _hostIpController,
-                  decoration: const InputDecoration(
-                    labelText: 'Endereço IP Local',
-                    prefixIcon: Icon(Icons.computer),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _hostIpController,
+                    decoration: const InputDecoration(
+                      labelText: 'Endereço IP Local',
+                      prefixIcon: Icon(Icons.computer),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _submaskController,
-                  decoration: const InputDecoration(
-                    labelText: 'Máscara de Sub-rede',
-                    prefixIcon: Icon(Icons.settings_ethernet),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _submaskController,
+                    decoration: const InputDecoration(
+                      labelText: 'Máscara de Sub-rede',
+                      prefixIcon: Icon(Icons.settings_ethernet),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _gatewayController,
-                  decoration: const InputDecoration(
-                    labelText: 'Gateway Padrão (Roteador)',
-                    prefixIcon: Icon(Icons.alt_route),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _gatewayController,
+                    decoration: const InputDecoration(
+                      labelText: 'Gateway Padrão (Roteador)',
+                      prefixIcon: Icon(Icons.alt_route),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: _tcpPortController,
-                        decoration: const InputDecoration(
-                          labelText: 'Porta DVRIP TCP',
-                          prefixIcon: Icon(Icons.cable),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: _tcpPortController,
+                          decoration: const InputDecoration(
+                            labelText: 'Porta DVRIP TCP',
+                            prefixIcon: Icon(Icons.cable),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _httpPortController,
-                        decoration: const InputDecoration(
-                          labelText: 'Porta HTTP Web',
-                          prefixIcon: Icon(Icons.http),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _httpPortController,
+                          decoration: const InputDecoration(
+                            labelText: 'Porta HTTP Web',
+                            prefixIcon: Icon(Icons.http),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _buildInfoRow('Endereço MAC', _networkConfig?.mac ?? 'N/A'),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: _isSaving ? null : _saveNetworkConfig,
-                    icon: const Icon(Icons.save),
-                    label: const Text('Salvar Parâmetros de Rede'),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  _buildInfoRow(
+                    'Endereço MAC',
+                    _networkConfig?.mac.isNotEmpty == true ? _networkConfig!.mac : 'N/A',
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _isSaving ? null : _saveNetworkConfig,
+                      icon: const Icon(Icons.save),
+                      label: const Text('Salvar Parâmetros de Rede'),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -1312,40 +1630,93 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Row(
+        if (_isLoadingClock && _deviceClockTime == null)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(
+              child: Column(
+                children: <Widget>[
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text(
+                    'Lendo relógio interno do NVR...',
+                    style: TextStyle(color: XmeyeColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (_clockError != null && _deviceClockTime == null)
+          _buildErrorRetryWidget(
+            message: 'Erro ao consultar relógio: $_clockError',
+            onRetry: _reloadClock,
+          )
+        else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: <Widget>[
-                    Icon(Icons.schedule, color: XmeyeColors.primary),
-                    SizedBox(width: 8),
-                    Text(
-                      'Relógio Interno do NVR',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    const Row(
+                      children: <Widget>[
+                        Icon(Icons.schedule, color: XmeyeColors.primary),
+                        SizedBox(width: 8),
+                        Text(
+                          'Relógio Interno do NVR',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      tooltip: 'Atualizar Leitura do Relógio',
+                      icon: _isLoadingClock
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh, size: 20),
+                      onPressed: _isLoadingClock ? null : _reloadClock,
                     ),
                   ],
                 ),
                 const Divider(height: 20),
                 Center(
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
                     decoration: BoxDecoration(
                       color: XmeyeColors.primary.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: XmeyeColors.primary.withValues(alpha: 0.3)),
                     ),
-                    child: Text(
-                      _deviceClockTime ?? 'Aguardando leitura do relógio...',
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: XmeyeColors.primary,
-                        fontFamily: 'monospace',
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(Icons.access_time_filled, color: XmeyeColors.primary, size: 26),
+                        const SizedBox(width: 12),
+                        Text(
+                          _deviceClockTime ?? 'Aguardando leitura do relógio...',
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: XmeyeColors.primary,
+                            fontFamily: 'monospace',
+                            letterSpacing: 1.2,
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Center(
+                  child: Text(
+                    'Horário em tempo real reportado pelo chip RTC do NVR',
+                    style: TextStyle(color: XmeyeColors.textSecondary, fontSize: 12),
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -1702,13 +2073,43 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     }
   }
 
-  Future<void> _confirmFormatPartition(NvrStoragePartition partition) async {
+  Widget _buildErrorRetryWidget({
+    required String message,
+    required VoidCallback onRetry,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(Icons.warning_amber_rounded, size: 40, color: Colors.orange),
+            const SizedBox(height: 12),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 14, color: XmeyeColors.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Tentar Novamente'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmFormatDisk(NvrPhysicalDisk disk) async {
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
-        title: Text('Formatar Partição #${partition.partNumber}?'),
+        title: Text('Formatar Disco Físico #${disk.physicalNo + 1}?'),
         content: Text(
-          'ATENÇÃO: Todas as gravações desta partição (${partition.totalFormatted}) serão permanentemente apagadas!',
+          'ATENÇÃO: Todas as gravações e arquivos deste disco (Baia ${disk.physicalNo}) serão apagados e a partição será reinicializada pelo NVR!\n\n'
+          'Deseja prosseguir com a formatação?',
         ),
         actions: <Widget>[
           TextButton(
@@ -1718,24 +2119,25 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: XmeyeColors.recordRed),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Sim, Formatar Partição'),
+            child: const Text('Sim, Formatar Disco'),
           ),
         ],
       ),
     );
-    if (confirm == true) {
-      setState(() => _isSaving = true);
-      final Result<void> res = await _client.formatStoragePartition(
-        serialNo: partition.logicSerialNo,
-        partNo: partition.partNumber,
-      );
-      if (mounted) setState(() => _isSaving = false);
-      if (res.isSuccess) {
-        _showFeedback('Partição formatada com sucesso!');
-        _connectAndLoadAll();
-      } else {
-        _showFeedback(res.errorOrNull ?? 'Falha ao formatar partição.', isError: true);
-      }
+
+    if (confirm != true) return;
+
+    setState(() => _isSaving = true);
+    final Result<void> res = await _client.formatStoragePartition(
+      serialNo: disk.physicalNo,
+      partNo: 0,
+    );
+    if (mounted) setState(() => _isSaving = false);
+    if (res.isSuccess) {
+      _showFeedback('Comando de formatação enviado ao NVR!');
+      await _reloadStorage();
+    } else {
+      _showFeedback(res.errorOrNull ?? 'Falha ao formatar disco.', isError: true);
     }
   }
 }

@@ -704,7 +704,7 @@ class DvripClient {
 
     final Object? rawList = json?['StorageInfo'];
     if (rawList is! List) {
-      return const Success<NvrStorageInfo>(NvrStorageInfo(partitions: <NvrStoragePartition>[]));
+      return const Success<NvrStorageInfo>(NvrStorageInfo(disks: <NvrPhysicalDisk>[]));
     }
 
     return Success<NvrStorageInfo>(NvrStorageInfo.fromJson(rawList));
@@ -988,8 +988,39 @@ class DvripClient {
     }
   }
 
-  /// Envia um comando JSON e aguarda o pacote de resposta esperado.
+  Future<void> _commandQueue = Future<void>.value();
+
+  /// Fila sequencial (FIFO) para garantir que comandos enviados pelo socket TCP
+  /// não sofram sobreposição de pacotes nem concorrência de escuta.
+  Future<T> _enqueueCommand<T>(Future<T> Function() task) {
+    final Completer<T> completer = Completer<T>();
+    _commandQueue = _commandQueue
+        .catchError((_) {})
+        .then((_) async {
+      try {
+        final T res = await task();
+        completer.complete(res);
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  /// Envia um comando JSON e aguarda o pacote de resposta esperado de forma serializada.
   Future<Result<DvripPacket>> sendAndWait({
+    required int messageId,
+    required Set<int> expectedResponseIds,
+    required Map<String, dynamic> body,
+  }) {
+    return _enqueueCommand(() => _executeSendAndWait(
+      messageId: messageId,
+      expectedResponseIds: expectedResponseIds,
+      body: body,
+    ));
+  }
+
+  Future<Result<DvripPacket>> _executeSendAndWait({
     required int messageId,
     required Set<int> expectedResponseIds,
     required Map<String, dynamic> body,

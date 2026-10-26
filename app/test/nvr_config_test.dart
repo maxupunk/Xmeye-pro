@@ -211,6 +211,69 @@ void main() {
       expect(json['GateWay'], '0x0100000A');
     });
 
+    test('NvrStorageInfo processa múltiplos discos físicos e identifica baias não formatadas', () {
+      final List<dynamic> raw = <dynamic>[
+        <String, dynamic>{
+          'PlysicalNo': 0,
+          'PartNumber': 0,
+          'Partition': <dynamic>[
+            <String, dynamic>{
+              'DirverType': 0,
+              'IsCurrent': false,
+              'LogicSerialNo': 0,
+              'TotalSpace': '0x00000000',
+              'RemainSpace': '0x00000000',
+              'OldStartTime': '0000-00-00 00:00:00',
+              'NewEndTime': '0000-00-00 00:00:00',
+              'Status': 0,
+            },
+          ],
+        },
+        <String, dynamic>{
+          'PlysicalNo': 1,
+          'PartNumber': 1,
+          'Partition': <dynamic>[
+            <String, dynamic>{
+              'DirverType': 0,
+              'IsCurrent': true,
+              'LogicSerialNo': 1,
+              'TotalSpace': '0x000E8E0D', // 953869 MB = ~931.5 GB
+              'RemainSpace': '0x00000000',
+              'OldStartTime': '2026-10-16 19:58:49',
+              'NewEndTime': '2026-10-26 12:11:58',
+              'Status': 0,
+            },
+          ],
+        },
+      ];
+
+      final NvrStorageInfo info = NvrStorageInfo.fromJson(raw);
+      expect(info.diskCount, 2);
+      expect(info.disks.length, 2);
+      expect(info.mountedDiskCount, 1);
+
+      // Disco 0 (Baia 0 - Não formatado)
+      final NvrPhysicalDisk disk0 = info.disks[0];
+      expect(disk0.physicalNo, 0);
+      expect(disk0.isMounted, isFalse);
+      expect(disk0.isCurrent, isFalse);
+      expect(disk0.statusDescription, 'Não Formatado ou Sem Mídia');
+      expect(disk0.totalSpaceMb, 0);
+
+      // Disco 1 (Baia 1 - Montado e Gravando)
+      final NvrPhysicalDisk disk1 = info.disks[1];
+      expect(disk1.physicalNo, 1);
+      expect(disk1.isMounted, isTrue);
+      expect(disk1.isCurrent, isTrue);
+      expect(disk1.statusDescription, 'Gravando (Ativo)');
+      expect(disk1.totalSpaceMb, 953869);
+      expect(disk1.totalFormatted, contains('GB'));
+
+      // Total acumulado
+      expect(info.totalMb, 953869);
+      expect(info.partitions.length, 2);
+    });
+
     test('NvrGeneralConfig valida padrões NTSC/PAL e política de disco', () {
       final Map<String, dynamic> general = <String, dynamic>{
         'MachineName': 'LocalHost',

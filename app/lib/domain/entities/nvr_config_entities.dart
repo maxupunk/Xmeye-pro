@@ -439,14 +439,107 @@ class NvrStoragePartition {
   }
 }
 
-/// Informações de armazenamento e discos do NVR (`StorageInfo`).
-class NvrStorageInfo {
+/// Informações de um disco físico / baia de armazenamento do NVR (`StorageInfo[i]`).
+class NvrPhysicalDisk {
+  final int physicalNo;
+  final int partNumber;
+  final String modelNumber;
+  final String serialNumber;
   final List<NvrStoragePartition> partitions;
 
-  const NvrStorageInfo({required this.partitions});
+  const NvrPhysicalDisk({
+    required this.physicalNo,
+    required this.partNumber,
+    this.modelNumber = '',
+    this.serialNumber = '',
+    required this.partitions,
+  });
 
-  int get totalMb => partitions.fold<int>(0, (int acc, NvrStoragePartition p) => acc + p.totalSpaceMb);
-  int get remainMb => partitions.fold<int>(0, (int acc, NvrStoragePartition p) => acc + p.remainSpaceMb);
+  /// Espaço total somado das partições deste disco (em MB).
+  int get totalSpaceMb => partitions.fold<int>(0, (int acc, NvrStoragePartition p) => acc + p.totalSpaceMb);
+
+  /// Espaço livre somado das partições deste disco (em MB).
+  int get remainSpaceMb => partitions.fold<int>(0, (int acc, NvrStoragePartition p) => acc + p.remainSpaceMb);
+
+  int get usedSpaceMb => totalSpaceMb - remainSpaceMb;
+
+  double get totalGb => totalSpaceMb / 1024.0;
+  double get remainGb => remainSpaceMb / 1024.0;
+  double get usedGb => (totalSpaceMb - remainSpaceMb) / 1024.0;
+
+  double get usedPercent =>
+      totalSpaceMb > 0 ? ((totalSpaceMb - remainSpaceMb) / totalSpaceMb) * 100.0 : 0.0;
+
+  String get totalFormatted =>
+      totalGb >= 1000 ? '${(totalGb / 1024.0).toStringAsFixed(1)} TB' : '${totalGb.toStringAsFixed(1)} GB';
+
+  String get freeFormatted =>
+      remainGb >= 1000 ? '${(remainGb / 1024.0).toStringAsFixed(1)} TB' : '${remainGb.toStringAsFixed(1)} GB';
+
+  String get usedFormatted =>
+      usedGb >= 1000 ? '${(usedGb / 1024.0).toStringAsFixed(1)} TB' : '${usedGb.toStringAsFixed(1)} GB';
+
+  /// Indica se o disco está formatado com capacidade utilizável.
+  bool get isMounted => totalSpaceMb > 0;
+
+  /// Indica se este disco contém a partição ativa de gravação.
+  bool get isCurrent => partitions.any((NvrStoragePartition p) => p.isCurrent);
+
+  /// Partição primária ativa ou primeira partição do disco
+  NvrStoragePartition? get primaryPartition =>
+      partitions.where((NvrStoragePartition p) => p.isCurrent).firstOrNull ?? partitions.firstOrNull;
+
+  /// Status descritivo do disco para exibição na UI
+  String get statusDescription {
+    if (isCurrent) return 'Gravando (Ativo)';
+    if (isMounted) return 'Montado / Normal';
+    return 'Não Formatado ou Sem Mídia';
+  }
+
+  factory NvrPhysicalDisk.fromJson(Map<String, dynamic> json) {
+    final int physNo = json['PlysicalNo'] is int
+        ? json['PlysicalNo'] as int
+        : int.tryParse(json['PlysicalNo']?.toString() ?? '0') ?? 0;
+    final int partNo = json['PartNumber'] is int
+        ? json['PartNumber'] as int
+        : int.tryParse(json['PartNumber']?.toString() ?? '0') ?? 0;
+    final String model = json['ModelNumber']?.toString() ?? '';
+    final String sn = json['SerialNumber']?.toString() ?? '';
+
+    final List<NvrStoragePartition> parts = <NvrStoragePartition>[];
+    final Object? rawParts = json['Partition'];
+    if (rawParts is List) {
+      for (final Object? p in rawParts) {
+        if (p is Map<String, dynamic>) {
+          parts.add(NvrStoragePartition.fromJson(physNo, partNo, p));
+        }
+      }
+    }
+
+    return NvrPhysicalDisk(
+      physicalNo: physNo,
+      partNumber: partNo,
+      modelNumber: model,
+      serialNumber: sn,
+      partitions: parts,
+    );
+  }
+}
+
+/// Informações de armazenamento e discos do NVR (`StorageInfo`).
+class NvrStorageInfo {
+  final List<NvrPhysicalDisk> disks;
+
+  const NvrStorageInfo({required this.disks});
+
+  List<NvrStoragePartition> get partitions =>
+      disks.expand((NvrPhysicalDisk d) => d.partitions).toList();
+
+  int get diskCount => disks.length;
+  int get mountedDiskCount => disks.where((NvrPhysicalDisk d) => d.isMounted).length;
+
+  int get totalMb => disks.fold<int>(0, (int acc, NvrPhysicalDisk d) => acc + d.totalSpaceMb);
+  int get remainMb => disks.fold<int>(0, (int acc, NvrPhysicalDisk d) => acc + d.remainSpaceMb);
   int get usedMb => totalMb - remainMb;
 
   double get usedPercent => totalMb > 0 ? (usedMb / totalMb) * 100.0 : 0.0;
@@ -462,22 +555,13 @@ class NvrStorageInfo {
           : '${(remainMb / 1024.0).toStringAsFixed(1)} GB';
 
   factory NvrStorageInfo.fromJson(List<dynamic> list) {
-    final List<NvrStoragePartition> parts = <NvrStoragePartition>[];
+    final List<NvrPhysicalDisk> disks = <NvrPhysicalDisk>[];
     for (final Object? dev in list) {
       if (dev is Map<String, dynamic>) {
-        final int physNo = dev['PlysicalNo'] is int ? dev['PlysicalNo'] as int : 0;
-        final int partNo = dev['PartNumber'] is int ? dev['PartNumber'] as int : 0;
-        final Object? rawParts = dev['Partition'];
-        if (rawParts is List) {
-          for (final Object? p in rawParts) {
-            if (p is Map<String, dynamic>) {
-              parts.add(NvrStoragePartition.fromJson(physNo, partNo, p));
-            }
-          }
-        }
+        disks.add(NvrPhysicalDisk.fromJson(dev));
       }
     }
-    return NvrStorageInfo(partitions: parts);
+    return NvrStorageInfo(disks: disks);
   }
 }
 
