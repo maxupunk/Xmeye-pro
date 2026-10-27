@@ -281,6 +281,7 @@ class DvripClient {
     }
     return _enqueueCommand(() async {
       try {
+        final int validSpeed = step <= 0 ? 4 : step.clamp(1, 8);
         final Map<String, dynamic> body = <String, dynamic>{
           'Name': 'OPPTZControl',
           'SessionID': sessionHex,
@@ -296,10 +297,9 @@ class DvripClient {
                 'right': 0,
                 'top': 0,
               },
-              'Pattern': stop ? 'SetEnd' : 'SetBegin',
+              'Pattern': 'SetBegin',
               'Preset': stop ? 65535 : preset,
-              'Step': stop ? 0 : step.clamp(1, 8),
-              'Tile': 0,
+              'Step': validSpeed,
             },
           },
         };

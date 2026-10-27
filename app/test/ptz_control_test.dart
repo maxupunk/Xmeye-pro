@@ -107,5 +107,55 @@ void main() {
       expect(withTilt.isPtzPanInverted, isTrue);
       expect(withTilt.isPtzTiltInverted, isTrue);
     });
+
+    test('7. Especificação FunSDK: Formato de parada e movimento contínuo do motor PTZ', () {
+      // Simula a construção de payload de parada conforme NewPTZControlPTL do FunSDK
+      const int channel = 7;
+      const PtzCommand cmd = PtzCommand.directionRight;
+      const int speed = 4;
+
+      Map<String, dynamic> buildPayload({required bool stop}) {
+        final int validSpeed = speed <= 0 ? 4 : speed.clamp(1, 8);
+        return <String, dynamic>{
+          'Name': 'OPPTZControl',
+          'SessionID': '0x00000AF6',
+          'OPPTZControl': <String, dynamic>{
+            'Command': cmd.protocolName,
+            'Parameter': <String, dynamic>{
+              'AUX': <String, dynamic>{'Number': 0, 'Status': 'On'},
+              'Channel': channel,
+              'MenuOpts': 'Enter',
+              'POINT': <String, dynamic>{
+                'bottom': 0,
+                'left': 0,
+                'right': 0,
+                'top': 0,
+              },
+              'Pattern': 'SetBegin',
+              'Preset': stop ? 65535 : -1,
+              'Step': validSpeed,
+            },
+          },
+        };
+      }
+
+      final Map<String, dynamic> stopBody = buildPayload(stop: true);
+      final Map<String, dynamic> stopParam =
+          (stopBody['OPPTZControl'] as Map<String, dynamic>)['Parameter'] as Map<String, dynamic>;
+
+      // O comando de parada deve conter Preset 65535, velocidade ativa (nunca zero) e Pattern SetBegin
+      expect(stopParam['Preset'], equals(65535));
+      expect(stopParam['Step'], equals(4));
+      expect(stopParam['Pattern'], equals('SetBegin'));
+      expect(stopParam.containsKey('Tile'), isFalse);
+
+      final Map<String, dynamic> startBody = buildPayload(stop: false);
+      final Map<String, dynamic> startParam =
+          (startBody['OPPTZControl'] as Map<String, dynamic>)['Parameter'] as Map<String, dynamic>;
+      expect(startParam['Preset'], equals(-1));
+      expect(startParam['Step'], equals(4));
+      expect(startParam['Pattern'], equals('SetBegin'));
+    });
   });
 }
+

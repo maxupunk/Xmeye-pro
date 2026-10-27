@@ -589,21 +589,23 @@ class _MonitorScreenState extends State<MonitorScreen> {
       return;
     }
 
-    // Parada principal
+    final int speed = _ptzStepSpeed.clamp(1, 8);
+
+    // Parada principal (Preset 65535 com velocidade ativa, padrão oficial Xiongmai FunSDK)
     await client.sendPtz(
       channel: channel,
       command: cmd,
-      step: 0,
+      step: speed,
       stop: true,
     );
 
-    // Pulso de parada redundante após 100ms
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Pulso de parada redundante após 80ms para garantir parada imediata
+    await Future<void>.delayed(const Duration(milliseconds: 80));
     if (client.isConnected) {
       await client.sendPtz(
         channel: channel,
         command: cmd,
-        step: 0,
+        step: speed,
         stop: true,
       );
     }
@@ -2129,10 +2131,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   Widget _ptzDirButton(IconData icon, PtzCommand command) {
-    return GestureDetector(
-      onTapDown: (_) => _startPtzCommand(command),
-      onTapUp: (_) => _stopPtzCommand(),
-      onTapCancel: () => _stopPtzCommand(),
+    return Listener(
+      onPointerDown: (_) => _startPtzCommand(command),
+      onPointerUp: (_) => _stopPtzCommand(),
+      onPointerCancel: (_) => _stopPtzCommand(),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: XmeyeColors.background,
@@ -2144,10 +2146,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   Widget _ptzHoldChip(String label, PtzCommand command) {
-    return GestureDetector(
-      onTapDown: (_) => _startPtzCommand(command),
-      onTapUp: (_) => _stopPtzCommand(),
-      onTapCancel: () => _stopPtzCommand(),
+    return Listener(
+      onPointerDown: (_) => _startPtzCommand(command),
+      onPointerUp: (_) => _stopPtzCommand(),
+      onPointerCancel: (_) => _stopPtzCommand(),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
