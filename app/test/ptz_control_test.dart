@@ -134,6 +134,7 @@ void main() {
               'Pattern': 'SetBegin',
               'Preset': stop ? 65535 : -1,
               'Step': validSpeed,
+              'Tour': 0,
             },
           },
         };
@@ -147,6 +148,7 @@ void main() {
       expect(stopParam['Preset'], equals(65535));
       expect(stopParam['Step'], equals(4));
       expect(stopParam['Pattern'], equals('SetBegin'));
+      expect(stopParam['Tour'], equals(0));
       expect(stopParam.containsKey('Tile'), isFalse);
 
       final Map<String, dynamic> startBody = buildPayload(stop: false);
@@ -155,6 +157,7 @@ void main() {
       expect(startParam['Preset'], equals(-1));
       expect(startParam['Step'], equals(4));
       expect(startParam['Pattern'], equals('SetBegin'));
+      expect(startParam['Tour'], equals(0));
     });
   });
 }

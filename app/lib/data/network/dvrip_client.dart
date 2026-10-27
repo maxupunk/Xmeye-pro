@@ -300,6 +300,7 @@ class DvripClient {
               'Pattern': 'SetBegin',
               'Preset': stop ? 65535 : preset,
               'Step': validSpeed,
+              'Tour': 0,
             },
           },
         };

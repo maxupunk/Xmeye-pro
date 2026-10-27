@@ -75,6 +75,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   PtzCommand? _activePtzCommand;
   int _activePtzChannel = -1;
   bool _isPtzMoving = false;
+  bool _ptzStopRequested = false;
   final ScrollController _channelScrollController = ScrollController();
   final ScrollController _bottomScrollController = ScrollController();
 
@@ -522,6 +523,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
     _ptzWatchdogTimer?.cancel();
     _ptzPulseStopTimer?.cancel();
+    _ptzWatchdogTimer = null;
+    _ptzPulseStopTimer = null;
 
     final PtzCommand adjusted = _resolvePtzCommand(cmd);
 
@@ -534,6 +537,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
     _activePtzChannel = _selectedChannel;
     _ptzStartTime = DateTime.now();
     _isPtzMoving = true;
+    _ptzStopRequested = false;
+
+    // Agenda watchdog de segurança máxima (1.5s) imediatamente, antes de qualquer await
+    _ptzWatchdogTimer = Timer(const Duration(milliseconds: 1500), () {
+      _stopPtzCommand();
+    });
 
     await client.sendPtz(
       channel: _selectedChannel,
@@ -542,15 +551,18 @@ class _MonitorScreenState extends State<MonitorScreen> {
       stop: false,
     );
 
-    // Watchdog de segurança máxima: desliga o motor após 1.8s
-    // caso o evento de soltar seja perdido pela interface ou sistema operacional.
-    _ptzWatchdogTimer = Timer(const Duration(milliseconds: 1800), () {
-      _stopPtzCommand();
-    });
+    // Se o usuário já soltou o botão enquanto o pacote START estava em trânsito,
+    // despacha a parada imediatamente
+    if (_ptzStopRequested || !_isPtzMoving) {
+      await _executePtzStop();
+    }
   }
 
   void _stopPtzCommand() {
+    _ptzStopRequested = true;
     _ptzWatchdogTimer?.cancel();
+    _ptzWatchdogTimer = null;
+
     if (!_isPtzMoving && _activePtzCommand == null) {
       return;
     }
@@ -558,10 +570,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
     final DateTime? start = _ptzStartTime;
     final int elapsedMs =
         start != null ? DateTime.now().difference(start).inMilliseconds : 999;
-    const int minPulseMs = 280;
+    const int minPulseMs = 90; // Passo curto e preciso para cliques rápidos (evita rotação excessiva)
 
     if (elapsedMs < minPulseMs) {
-      // Garante pulso mínimo de 280ms para cliques rápidos
       final int remaining = minPulseMs - elapsedMs;
       _ptzPulseStopTimer?.cancel();
       _ptzPulseStopTimer = Timer(Duration(milliseconds: remaining), () {
@@ -575,6 +586,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
   Future<void> _executePtzStop() async {
     _ptzWatchdogTimer?.cancel();
     _ptzPulseStopTimer?.cancel();
+    _ptzWatchdogTimer = null;
+    _ptzPulseStopTimer = null;
+    _ptzStopRequested = false;
 
     final PtzCommand? cmd = _activePtzCommand;
     final int channel =
@@ -591,7 +605,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
     final int speed = _ptzStepSpeed.clamp(1, 8);
 
-    // Parada principal (Preset 65535 com velocidade ativa, padrão oficial Xiongmai FunSDK)
+    // Parada principal FunSDK (Preset 65535 com velocidade ativa)
     await client.sendPtz(
       channel: channel,
       command: cmd,
@@ -599,8 +613,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
       stop: true,
     );
 
-    // Pulso de parada redundante após 80ms para garantir parada imediata
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    // Pulso de reforço imediato para travar o motor da speed dome
     if (client.isConnected) {
       await client.sendPtz(
         channel: channel,
@@ -2132,14 +2145,16 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   Widget _ptzDirButton(IconData icon, PtzCommand command) {
     return Listener(
+      behavior: HitTestBehavior.opaque,
       onPointerDown: (_) => _startPtzCommand(command),
       onPointerUp: (_) => _stopPtzCommand(),
       onPointerCancel: (_) => _stopPtzCommand(),
-      child: DecoratedBox(
+      child: Container(
         decoration: BoxDecoration(
           color: XmeyeColors.background,
           borderRadius: BorderRadius.circular(8),
         ),
+        alignment: Alignment.center,
         child: Icon(icon, size: 20, color: XmeyeColors.textPrimary),
       ),
     );
@@ -2147,6 +2162,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   Widget _ptzHoldChip(String label, PtzCommand command) {
     return Listener(
+      behavior: HitTestBehavior.opaque,
       onPointerDown: (_) => _startPtzCommand(command),
       onPointerUp: (_) => _stopPtzCommand(),
       onPointerCancel: (_) => _stopPtzCommand(),
@@ -2156,6 +2172,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
           color: XmeyeColors.primary.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(6),
         ),
+        alignment: Alignment.center,
         child: Text(
           label,
           style: const TextStyle(
