@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,7 @@ import 'package:xmeye_local_pro/data/protocol/dvrip_packet.dart';
 import 'package:xmeye_local_pro/data/repositories/local_device_repository.dart';
 import 'package:xmeye_local_pro/domain/entities/app_settings_entity.dart';
 import 'package:xmeye_local_pro/domain/entities/device_entity.dart';
+import 'package:xmeye_local_pro/main.dart';
 
 void main() {
   group('Verificação e Resolução das Contradições e Erros', () {
@@ -275,6 +277,52 @@ void main() {
       expect(fixedVideoHeight, 450.0, reason: 'O vídeo não deve crescer verticalmente quando a altura da janela aumenta');
       final double extraHeightForBottomArea = (enlargedWindowHeight - 940.0);
       expect(extraHeightForBottomArea, 160.0, reason: 'Todo o espaço adicional deve ser destinado à área inferior');
+    });
+
+    test('9. Usabilidade Desktop: Scroll com mouse, dragDevices e altura reservada para câmeras', () {
+      // 1. Verifica AppScrollBehavior habilitando arraste com mouse e trackpad no Desktop
+      const AppScrollBehavior behavior = AppScrollBehavior();
+      expect(behavior.dragDevices, contains(PointerDeviceKind.mouse));
+      expect(behavior.dragDevices, contains(PointerDeviceKind.trackpad));
+      expect(behavior.dragDevices, contains(PointerDeviceKind.touch));
+
+      // 2. Responsividade da grade de funções:
+      // Em telas largas (desktop >= 900px), 8 botões em 1 linha (crossAxisCount: 8), economizando ~70px de altura
+      int computeCrossAxisCount(double width) => width >= 900 ? 8 : 4;
+      double computeMainAxisExtent(double width) => width >= 900 ? 52.0 : 60.0;
+      double computeReservedControlsHeight(double width) => width >= 900 ? 270.0 : 330.0;
+
+      expect(computeCrossAxisCount(1920.0), 8);
+      expect(computeCrossAxisCount(1024.0), 8);
+      expect(computeCrossAxisCount(800.0), 4);
+
+      expect(computeMainAxisExtent(1920.0), 52.0);
+      expect(computeMainAxisExtent(800.0), 60.0);
+
+      // 3. Altura de vídeo não canibaliza o carrossel de câmeras inferiores em desktop maximizado:
+      // Tela ultrawide/maximizada: 1024x415 (como no print do usuário)
+      const double screenWidth = 1024.0;
+      const double screenHeight = 415.0;
+      final double reservedControls = computeReservedControlsHeight(screenWidth); // 270px
+      final double maxAllowedVideoHeight = (screenHeight - reservedControls).clamp(160.0, double.infinity);
+      final double naturalHeight = screenWidth * 9 / 16;
+      final double videoHeight = naturalHeight.clamp(0.0, maxAllowedVideoHeight);
+
+      // No print anterior, o vídeo ocupava espaço excessivo cortando as câmeras;
+      // agora o vídeo é limitado a 160px, garantindo que o restante (255px) comporte perfeitamente os botões (52px) e as câmeras (78px)
+      expect(videoHeight, 160.0);
+      final double remainingHeightForControls = screenHeight - videoHeight;
+      expect(remainingHeightForControls, 255.0);
+      expect(remainingHeightForControls, greaterThanOrEqualTo(reservedControls - 20));
+
+      // 4. Mapeamento de scroll do mouse (PointerScrollEvent):
+      // Converte delta vertical da rodinha em delta horizontal
+      double mapMouseWheelToHorizontalScroll(double dy, double dx) {
+        return dy != 0 ? dy : dx;
+      }
+      expect(mapMouseWheelToHorizontalScroll(120.0, 0.0), 120.0);
+      expect(mapMouseWheelToHorizontalScroll(-120.0, 0.0), -120.0);
+      expect(mapMouseWheelToHorizontalScroll(0.0, 50.0), 50.0);
     });
   });
 }

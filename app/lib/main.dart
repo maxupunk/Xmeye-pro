@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -13,6 +15,20 @@ void main() {
   runApp(XmeyeLocalProApp(repository: repository));
 }
 
+/// Permite rolagem interativa com arrasto de mouse, trackpad e toque no Desktop e Mobile
+class AppScrollBehavior extends MaterialScrollBehavior {
+  const AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => <PointerDeviceKind>{
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.unknown,
+      };
+}
+
 class XmeyeLocalProApp extends StatelessWidget {
   final LocalDeviceRepository repository;
 
@@ -26,6 +42,7 @@ class XmeyeLocalProApp extends StatelessWidget {
     return MaterialApp(
       title: 'XMEye Local Pro',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const AppScrollBehavior(),
       theme: XmeyeTheme.lightTheme,
       home: MainPageScreen(repository: repository),
     );

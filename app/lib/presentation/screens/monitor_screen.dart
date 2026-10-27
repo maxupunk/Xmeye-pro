@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -69,6 +70,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   int _ptzStepSpeed = 4;
   int _presetNumber = 1;
   final ScrollController _channelScrollController = ScrollController();
+  final ScrollController _bottomScrollController = ScrollController();
 
   @override
   void initState() {
@@ -530,6 +532,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
     _players.clear();
     _controllers.clear();
     _channelScrollController.dispose();
+    _bottomScrollController.dispose();
     super.dispose();
   }
 
@@ -682,8 +685,13 @@ class _MonitorScreenState extends State<MonitorScreen> {
           // todo o espaço vertical adicional é transferido para o painel inferior (Expanded).
           final double availableWidth = constraints.maxWidth;
           final double naturalVideoHeight = availableWidth * 9 / 16;
+          // Reserva espaço vertical suficiente para que os botões de controle e o carrossel de câmeras
+          // fiquem 100% visíveis na tela tanto em desktop maximizado quanto em janelas compactas:
+          final double reservedControlsHeight =
+              availableWidth >= 900 ? 270.0 : 330.0;
           final double maxVideoHeight =
-              (constraints.maxHeight - 220.0).clamp(160.0, double.infinity);
+              (constraints.maxHeight - reservedControlsHeight)
+                  .clamp(160.0, double.infinity);
           final double videoHeight =
               naturalVideoHeight.clamp(0.0, maxVideoHeight);
 
@@ -1242,6 +1250,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   Widget _buildMonitorFunctionGrid(List<ChannelEntity> channels) {
+    final bool isDesktop =
+        Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
     final List<_MonitorFuncItem> items = <_MonitorFuncItem>[
       _MonitorFuncItem(
         icon: Icons.crop_square,
@@ -1298,65 +1309,81 @@ class _MonitorScreenState extends State<MonitorScreen> {
       ),
     ];
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: items.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 4,
-              mainAxisExtent: 60,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 6,
-            ),
-            itemBuilder: (BuildContext context, int index) {
-              final _MonitorFuncItem item = items[index];
-              return Material(
-                color: item.isSelected
-                    ? XmeyeColors.primary.withValues(alpha: 0.12)
-                    : Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: item.onTap,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      Icon(
-                        item.icon,
-                        color: item.isSelected
-                            ? XmeyeColors.primary
-                            : XmeyeColors.textPrimary,
-                        size: 22,
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        item.title,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: item.isSelected
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                          color: item.isSelected
-                              ? XmeyeColors.primary
-                              : XmeyeColors.textPrimary,
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final bool isWide = constraints.maxWidth >= 900;
+        final int crossAxisCount = isWide ? 8 : 4;
+        final double mainAxisExtent = isWide ? 52 : 60;
+
+        return Scrollbar(
+          controller: _bottomScrollController,
+          thumbVisibility: isDesktop,
+          interactive: true,
+          thickness: 6,
+          radius: const Radius.circular(3),
+          child: SingleChildScrollView(
+            controller: _bottomScrollController,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: items.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: crossAxisCount,
+                    mainAxisExtent: mainAxisExtent,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 6,
+                  ),
+                  itemBuilder: (BuildContext context, int index) {
+                    final _MonitorFuncItem item = items[index];
+                    return Material(
+                      color: item.isSelected
+                          ? XmeyeColors.primary.withValues(alpha: 0.12)
+                          : Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: item.onTap,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            Icon(
+                              item.icon,
+                              color: item.isSelected
+                                  ? XmeyeColors.primary
+                                  : XmeyeColors.textPrimary,
+                              size: isWide ? 20 : 22,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              item.title,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: isWide ? 10.0 : 10.5,
+                                fontWeight: item.isSelected
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                                color: item.isSelected
+                                    ? XmeyeColors.primary
+                                    : XmeyeColors.textPrimary,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
+                const SizedBox(height: 8),
+                _buildQuickChannelSwitcher(channels),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          _buildQuickChannelSwitcher(channels),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -1409,6 +1436,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   Widget _buildQuickChannelSwitcher(List<ChannelEntity> channels) {
+    final bool isDesktop =
+        Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1460,6 +1490,16 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   ),
                 ),
               ),
+              if (isDesktop) ...<Widget>[
+                const SizedBox(width: 8),
+                Text(
+                  '• Role com a rodinha do mouse ou arraste',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: Colors.grey.shade500,
+                  ),
+                ),
+              ],
               const Spacer(),
               // Botão Canal Anterior
               IconButton(
@@ -1480,152 +1520,181 @@ class _MonitorScreenState extends State<MonitorScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          // Carrossel Horizontal de Cards de Câmeras
-          SizedBox(
-            height: 66,
-            child: ListView.separated(
-              controller: _channelScrollController,
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              itemCount: channels.length,
-              separatorBuilder: (BuildContext context, int index) =>
-                  const SizedBox(width: 8),
-              itemBuilder: (BuildContext context, int index) {
-                final ChannelEntity ch = channels[index];
-                final bool isSelected = ch.index == _selectedChannel;
-                final bool isDualLens = _dualLensChannels.contains(ch.index) ||
-                    ch.isDualLens;
-                final bool isStreaming = _players[ch.index] != null;
+          // Carrossel Horizontal de Cards de Câmeras com Scroll do Mouse e Scrollbar no Desktop
+          Listener(
+            onPointerSignal: (PointerSignalEvent event) {
+              if (event is PointerScrollEvent &&
+                  _channelScrollController.hasClients) {
+                final double delta = event.scrollDelta.dy != 0
+                    ? event.scrollDelta.dy
+                    : event.scrollDelta.dx;
+                if (delta != 0) {
+                  final double target = (_channelScrollController.offset + delta)
+                      .clamp(
+                        0.0,
+                        _channelScrollController.position.maxScrollExtent,
+                      );
+                  _channelScrollController.jumpTo(target);
+                }
+              }
+            },
+            child: SizedBox(
+              height: isDesktop ? 78 : 66,
+              child: Scrollbar(
+                controller: _channelScrollController,
+                thumbVisibility: isDesktop,
+                interactive: true,
+                thickness: 5,
+                radius: const Radius.circular(3),
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: isDesktop ? 10.0 : 0.0),
+                  child: ListView.separated(
+                    controller: _channelScrollController,
+                    scrollDirection: Axis.horizontal,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    itemCount: channels.length,
+                    separatorBuilder: (BuildContext context, int index) =>
+                        const SizedBox(width: 8),
+                    itemBuilder: (BuildContext context, int index) {
+                      final ChannelEntity ch = channels[index];
+                      final bool isSelected = ch.index == _selectedChannel;
+                      final bool isDualLens =
+                          _dualLensChannels.contains(ch.index) ||
+                              ch.isDualLens;
+                      final bool isStreaming = _players[ch.index] != null;
 
-                return InkWell(
-                  onTap: () => _selectChannel(ch.index),
-                  onDoubleTap: () =>
-                      _selectChannel(ch.index, expandToSingle: true),
-                  borderRadius: BorderRadius.circular(8),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    width: 136,
-                    padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? XmeyeColors.primary.withValues(alpha: 0.1)
-                          : const Color(0xFFF8F9FA),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: isSelected
-                            ? XmeyeColors.primary
-                            : Colors.black12,
-                        width: isSelected ? 2.0 : 1.0,
-                      ),
-                      boxShadow: isSelected
-                          ? <BoxShadow>[
-                              BoxShadow(
-                                color: XmeyeColors.primary
-                                    .withValues(alpha: 0.2),
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? XmeyeColors.primary
-                                    : Colors.grey.shade700,
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                              child: Text(
-                                ch.codeLabel,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                      return InkWell(
+                        onTap: () => _selectChannel(ch.index),
+                        onDoubleTap: () =>
+                            _selectChannel(ch.index, expandToSingle: true),
+                        borderRadius: BorderRadius.circular(8),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          width: 136,
+                          padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? XmeyeColors.primary.withValues(alpha: 0.1)
+                                : const Color(0xFFF8F9FA),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: isSelected
+                                  ? XmeyeColors.primary
+                                  : Colors.black12,
+                              width: isSelected ? 2.0 : 1.0,
                             ),
-                            const Spacer(),
-                            if (isDualLens) ...<Widget>[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFF9800),
-                                  borderRadius: BorderRadius.circular(3),
-                                ),
-                                child: const Text(
-                                  '2 LENTES',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.bold,
+                            boxShadow: isSelected
+                                ? <BoxShadow>[
+                                    BoxShadow(
+                                      color: XmeyeColors.primary
+                                          .withValues(alpha: 0.2),
+                                      blurRadius: 4,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? XmeyeColors.primary
+                                          : Colors.grey.shade700,
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                    child: Text(
+                                      ch.codeLabel,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
                                   ),
+                                  const Spacer(),
+                                  if (isDualLens) ...<Widget>[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFF9800),
+                                        borderRadius: BorderRadius.circular(3),
+                                      ),
+                                      child: const Text(
+                                        '2 LENTES',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 8,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  if (isStreaming)
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: const BoxDecoration(
+                                        color: XmeyeColors.onlineGreen,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                ch.name.isNotEmpty
+                                    ? ch.name
+                                    : 'Câmera ${ch.displayNumber}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.w600,
+                                  color: isSelected
+                                      ? XmeyeColors.primary
+                                      : XmeyeColors.textPrimary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                isSelected
+                                    ? (_gridCount == 1
+                                        ? 'Ao Vivo (1 Tela)'
+                                        : 'Focado na Grade')
+                                    : 'Toque p/ alternar',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  color: isSelected
+                                      ? XmeyeColors.primary
+                                      : XmeyeColors.textSecondary,
+                                  fontWeight: isSelected
+                                      ? FontWeight.w500
+                                      : FontWeight.normal,
                                 ),
                               ),
-                              const SizedBox(width: 4),
                             ],
-                            if (isStreaming)
-                              Container(
-                                width: 6,
-                                height: 6,
-                                decoration: const BoxDecoration(
-                                  color: XmeyeColors.onlineGreen,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          ch.name.isNotEmpty
-                              ? ch.name
-                              : 'Câmera ${ch.displayNumber}',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.w600,
-                            color: isSelected
-                                ? XmeyeColors.primary
-                                : XmeyeColors.textPrimary,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          isSelected
-                              ? (_gridCount == 1
-                                  ? 'Ao Vivo (1 Tela)'
-                                  : 'Focado na Grade')
-                              : 'Toque p/ alternar',
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            color: isSelected
-                                ? XmeyeColors.primary
-                                : XmeyeColors.textSecondary,
-                            fontWeight: isSelected
-                                ? FontWeight.w500
-                                : FontWeight.normal,
                           ),
                         ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+              ),
             ),
           ),
         ],
