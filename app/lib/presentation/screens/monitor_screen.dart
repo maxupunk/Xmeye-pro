@@ -1771,15 +1771,32 @@ class _MonitorScreenState extends State<MonitorScreen> {
             },
             child: SizedBox(
               height: isDesktop ? 78 : 66,
-              child: Scrollbar(
-                controller: _channelScrollController,
-                thumbVisibility: isDesktop,
-                interactive: true,
-                thickness: 5,
-                radius: const Radius.circular(3),
-                child: Padding(
-                  padding: EdgeInsets.only(bottom: isDesktop ? 10.0 : 0.0),
-                  child: ListView.separated(
+              child: isDesktop
+                  ? Scrollbar(
+                      controller: _channelScrollController,
+                      thumbVisibility: true,
+                      interactive: true,
+                      thickness: 5,
+                      radius: const Radius.circular(3),
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 10.0),
+                        child: _buildQuickChannelCarousel(channels),
+                      ),
+                    )
+                  : ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context)
+                          .copyWith(scrollbars: false),
+                      child: _buildQuickChannelCarousel(channels),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickChannelCarousel(List<ChannelEntity> channels) {
+    return ListView.separated(
                     controller: _channelScrollController,
                     scrollDirection: Axis.horizontal,
                     physics: const AlwaysScrollableScrollPhysics(),
@@ -1923,14 +1940,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                         ),
                       );
                     },
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+                  );
   }
 
   Widget _buildPtzConsole() {

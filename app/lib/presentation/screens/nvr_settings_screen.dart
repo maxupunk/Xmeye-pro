@@ -488,9 +488,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   children: <Widget>[
                     Icon(Icons.dvr, color: XmeyeColors.primary),
                     SizedBox(width: 8),
-                    Text(
-                      'Identificação do Hardware',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Text(
+                        'Identificação do Hardware',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
@@ -518,9 +520,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   children: <Widget>[
                     Icon(Icons.tune, color: XmeyeColors.primary),
                     SizedBox(width: 8),
-                    Text(
-                      'Parâmetros Gerais do NVR',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Text(
+                        'Parâmetros Gerais do NVR',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
@@ -595,9 +599,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   children: <Widget>[
                     Icon(Icons.restart_alt, color: XmeyeColors.recordRed),
                     SizedBox(width: 8),
-                    Text(
-                      'Operações de Reinicialização & Manutenção',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Text(
+                        'Operações de Reinicialização & Manutenção',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
@@ -684,9 +690,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     children: <Widget>[
                       const Icon(Icons.hd, color: XmeyeColors.primary),
                       const SizedBox(width: 8),
-                      Text(
-                        'Fluxo Principal (Main Stream / HD) - Canal ${_selectedChannel + 1}',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      Expanded(
+                        child: Text(
+                          'Fluxo Principal (Main Stream / HD) - Canal ${_selectedChannel + 1}',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),
@@ -788,9 +796,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     children: <Widget>[
                       const Icon(Icons.sd, color: XmeyeColors.primary),
                       const SizedBox(width: 8),
-                      Text(
-                        'Fluxo Secundário (Extra Stream / SD) - Canal ${_selectedChannel + 1}',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      Expanded(
+                        child: Text(
+                          'Fluxo Secundário (Extra Stream / SD) - Canal ${_selectedChannel + 1}',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),
@@ -933,10 +943,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
-                      const Text(
-                        'Sensibilidade de Detecção',
-                        style: TextStyle(fontWeight: FontWeight.w600),
+                      const Expanded(
+                        child: Text(
+                          'Sensibilidade de Detecção',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         mot.levelLabel,
                         style: const TextStyle(
@@ -976,9 +989,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     children: <Widget>[
                       Icon(Icons.notification_important, color: XmeyeColors.primary),
                       SizedBox(width: 8),
-                      Text(
-                        'Ações ao Detectar Movimento',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      Expanded(
+                        child: Text(
+                          'Ações ao Detectar Movimento',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),
@@ -1093,9 +1108,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     children: <Widget>[
                       Icon(Icons.album, color: XmeyeColors.primary),
                       SizedBox(width: 8),
-                      Text(
-                        'Modo de Gravação no HD',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      Expanded(
+                        child: Text(
+                          'Modo de Gravação no HD',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),
@@ -1156,9 +1173,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     children: <Widget>[
                       Icon(Icons.timer_outlined, color: XmeyeColors.primary),
                       SizedBox(width: 8),
-                      Text(
-                        'Parâmetros de Arquivos',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      Expanded(
+                        child: Text(
+                          'Parâmetros Globais de Gravação',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),
@@ -1254,17 +1273,14 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
-                      const Row(
-                        children: <Widget>[
-                          Icon(Icons.pie_chart_outline, color: XmeyeColors.primary),
-                          SizedBox(width: 8),
-                          Text(
-                            'Visão Geral do HD do NVR',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                      const Icon(Icons.pie_chart_outline, color: XmeyeColors.primary),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Visão Geral do HD do NVR',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                       IconButton(
                         tooltip: 'Recarregar Discos',
@@ -1286,10 +1302,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
-                        Text(
-                          'Capacidade Total: ${st.totalFormatted}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        Expanded(
+                          child: Text(
+                            'Capacidade Total: ${st.totalFormatted}',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           'Uso: ${st.usedPercent.toStringAsFixed(1)}%',
                           style: const TextStyle(
@@ -1313,10 +1332,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: <Widget>[
-                        Text(
-                          'Livre: ${st.freeFormatted}',
-                          style: const TextStyle(color: XmeyeColors.textSecondary, fontSize: 13),
+                        Expanded(
+                          child: Text(
+                            'Livre: ${st.freeFormatted}',
+                            style: const TextStyle(color: XmeyeColors.textSecondary, fontSize: 13),
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           '${st.diskCount} ${st.diskCount == 1 ? "baia/disco" : "baias/discos"} • ${st.mountedDiskCount} montado',
                           style: const TextStyle(
@@ -1355,25 +1377,23 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              Icon(
-                                d.isCurrent
-                                    ? Icons.disc_full
-                                    : (d.isMounted ? Icons.album : Icons.album_outlined),
-                                color: d.isCurrent
-                                    ? XmeyeColors.onlineGreen
-                                    : (d.isMounted ? XmeyeColors.primary : Colors.orange),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Disco Físico #${d.physicalNo + 1} (Baia ${d.physicalNo})',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                              ),
-                            ],
+                          Icon(
+                            d.isCurrent
+                                ? Icons.disc_full
+                                : (d.isMounted ? Icons.album : Icons.album_outlined),
+                            color: d.isCurrent
+                                ? XmeyeColors.onlineGreen
+                                : (d.isMounted ? XmeyeColors.primary : Colors.orange),
                           ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Disco Físico #${d.physicalNo + 1} (Baia ${d.physicalNo})',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
@@ -1447,9 +1467,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                                 children: <Widget>[
                                   Icon(Icons.info_outline, size: 18, color: Colors.orange),
                                   SizedBox(width: 6),
-                                  Text(
-                                    'Disco não inicializado ou baia sem mídia montada',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  Expanded(
+                                    child: Text(
+                                      'Disco não inicializado ou baia sem mídia montada',
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1520,17 +1542,14 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
-                      const Row(
-                        children: <Widget>[
-                          Icon(Icons.router, color: XmeyeColors.primary),
-                          SizedBox(width: 8),
-                          Text(
-                            'Configurações TCP/IP do Gravador',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                      const Icon(Icons.router, color: XmeyeColors.primary),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Configurações TCP/IP do Gravador',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                       IconButton(
                         tooltip: 'Recarregar Rede',
@@ -1659,17 +1678,14 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: <Widget>[
-                    const Row(
-                      children: <Widget>[
-                        Icon(Icons.schedule, color: XmeyeColors.primary),
-                        SizedBox(width: 8),
-                        Text(
-                          'Relógio Interno do NVR',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ],
+                    const Icon(Icons.schedule, color: XmeyeColors.primary),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Relógio Interno do NVR',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
                     ),
                     IconButton(
                       tooltip: 'Atualizar Leitura do Relógio',
@@ -1693,22 +1709,25 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: XmeyeColors.primary.withValues(alpha: 0.3)),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        const Icon(Icons.access_time_filled, color: XmeyeColors.primary, size: 26),
-                        const SizedBox(width: 12),
-                        Text(
-                          _deviceClockTime ?? 'Aguardando leitura do relógio...',
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: XmeyeColors.primary,
-                            fontFamily: 'monospace',
-                            letterSpacing: 1.2,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const Icon(Icons.access_time_filled, color: XmeyeColors.primary, size: 24),
+                          const SizedBox(width: 10),
+                          Text(
+                            _deviceClockTime ?? 'Aguardando leitura do relógio...',
+                            style: TextStyle(
+                              fontSize: _deviceClockTime != null ? 22 : 16,
+                              fontWeight: FontWeight.bold,
+                              color: XmeyeColors.primary,
+                              fontFamily: _deviceClockTime != null ? 'monospace' : null,
+                              letterSpacing: _deviceClockTime != null ? 1.2 : 0,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1766,9 +1785,11 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   children: <Widget>[
                     Icon(Icons.edit_note, color: XmeyeColors.primary),
                     SizedBox(width: 8),
-                    Text(
-                      'Nomes Gravados no NVR (OSD)',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    Expanded(
+                      child: Text(
+                        'Nomes Gravados no NVR (OSD)',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
@@ -1863,7 +1884,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(fontWeight: FontWeight.w500),
+            ),
+          ),
+          const SizedBox(width: 10),
           DropdownButton<T>(
             value: items.contains(value) ? value : items.first,
             underline: const SizedBox.shrink(),
@@ -1888,7 +1915,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Text(label, style: const TextStyle(color: XmeyeColors.textSecondary)),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(color: XmeyeColors.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 12),
           Flexible(
             child: Text(
               value,
