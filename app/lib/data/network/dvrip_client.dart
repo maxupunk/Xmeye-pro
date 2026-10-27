@@ -268,7 +268,7 @@ class DvripClient {
     );
   }
 
-  /// Envia comando de controle PTZ (`msg_id = 1400`).
+  /// Envia comando de controle PTZ (`msg_id = 1400`) serializado na fila FIFO.
   Future<Result<void>> sendPtz({
     required int channel,
     required PtzCommand command,
@@ -279,34 +279,61 @@ class DvripClient {
     if (!_isConnected || _socket == null) {
       return const Failure<void>('Sessão DVRIP desconectada.');
     }
-    try {
-      final Map<String, dynamic> body = <String, dynamic>{
-        'Name': 'OPPTZControl',
-        'SessionID': sessionHex,
-        'OPPTZControl': <String, dynamic>{
-          'Command': command.protocolName,
-          'Parameter': <String, dynamic>{
-            'AUX': <String, dynamic>{'Number': 0, 'Status': 'On'},
-            'Channel': channel,
-            'MenuOpts': 'Enter',
-            'POINT': <String, dynamic>{
-              'bottom': 0,
-              'left': 0,
-              'right': 0,
-              'top': 0,
+    return _enqueueCommand(() async {
+      try {
+        final Map<String, dynamic> body = <String, dynamic>{
+          'Name': 'OPPTZControl',
+          'SessionID': sessionHex,
+          'OPPTZControl': <String, dynamic>{
+            'Command': command.protocolName,
+            'Parameter': <String, dynamic>{
+              'AUX': <String, dynamic>{'Number': 0, 'Status': 'On'},
+              'Channel': channel,
+              'MenuOpts': 'Enter',
+              'POINT': <String, dynamic>{
+                'bottom': 0,
+                'left': 0,
+                'right': 0,
+                'top': 0,
+              },
+              'Pattern': stop ? 'SetEnd' : 'SetBegin',
+              'Preset': stop ? 65535 : preset,
+              'Step': stop ? 0 : step.clamp(1, 8),
+              'Tile': 0,
             },
-            'Pattern': stop ? 'SetEnd' : 'SetBegin',
-            'Preset': stop ? 65535 : preset,
-            'Step': stop ? 0 : step.clamp(1, 8),
-            'Tile': 0,
           },
-        },
-      };
-      await sendJson(messageId: 1400, body: body);
-      return const Success<void>(null);
-    } catch (e) {
-      return Failure<void>('Erro ao enviar comando PTZ: $e', e);
+        };
+        await sendJson(messageId: 1400, body: body);
+        return const Success<void>(null);
+      } catch (e) {
+        return Failure<void>('Erro ao enviar comando PTZ: $e', e);
+      }
+    });
+  }
+
+  /// Consulta parâmetros de imagem da câmera do canal (`Camera.Param.[ch]`),
+  /// como espelhamento horizontal (`PictureMirror`) e inversão vertical (`PictureFlip`).
+  Future<Result<Map<String, dynamic>>> fetchCameraParam(int channel) async {
+    final Result<DvripPacket> resp = await sendAndWait(
+      messageId: 1042,
+      expectedResponseIds: const <int>{1043},
+      body: <String, dynamic>{
+        'Name': 'Camera.Param.[$channel]',
+        'SessionID': sessionHex,
+      },
+    );
+    if (resp is Failure<DvripPacket>) {
+      return Failure<Map<String, dynamic>>(resp.message, resp.cause);
     }
+    final Map<String, dynamic>? json =
+        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Object? data = json?['Camera.Param.[$channel]'];
+    if (data is Map<String, dynamic>) {
+      return Success<Map<String, dynamic>>(data);
+    }
+    return const Failure<Map<String, dynamic>>(
+      'Parâmetros de imagem da câmera indisponíveis.',
+    );
   }
 
   /// Busca arquivos de gravação no HD do NVR (`OPFileQuery`, `msg_id = 1440 -> 1441`).

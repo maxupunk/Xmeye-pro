@@ -37,11 +37,15 @@ class ChannelEntity {
   final int index; // 0-indexed (0..N-1)
   final String name;
   final bool isDualLens; // true se o canal for câmera de lente dupla (dual sensor vertical)
+  final bool isPtzPanInverted; // Inverte horizontal (Esq/Dir) no PTZ
+  final bool isPtzTiltInverted; // Inverte vertical (Cima/Baixo) no PTZ
 
   const ChannelEntity({
     required this.index,
     required this.name,
     this.isDualLens = false,
+    this.isPtzPanInverted = false,
+    this.isPtzTiltInverted = false,
   });
 
   int get displayNumber => index + 1;
@@ -49,15 +53,47 @@ class ChannelEntity {
   String get codeLabel =>
       'CH-${displayNumber.toString().padLeft(2, '0')}';
 
+  /// Ajusta o comando PTZ caso o canal possua inversão geométrica configurada.
+  PtzCommand adjustPtzCommand(PtzCommand original) {
+    PtzCommand cmd = original;
+    if (isPtzPanInverted) {
+      cmd = switch (cmd) {
+        PtzCommand.directionLeft => PtzCommand.directionRight,
+        PtzCommand.directionRight => PtzCommand.directionLeft,
+        PtzCommand.directionLeftUp => PtzCommand.directionRightUp,
+        PtzCommand.directionRightUp => PtzCommand.directionLeftUp,
+        PtzCommand.directionLeftDown => PtzCommand.directionRightDown,
+        PtzCommand.directionRightDown => PtzCommand.directionLeftDown,
+        _ => cmd,
+      };
+    }
+    if (isPtzTiltInverted) {
+      cmd = switch (cmd) {
+        PtzCommand.directionUp => PtzCommand.directionDown,
+        PtzCommand.directionDown => PtzCommand.directionUp,
+        PtzCommand.directionLeftUp => PtzCommand.directionLeftDown,
+        PtzCommand.directionRightUp => PtzCommand.directionRightDown,
+        PtzCommand.directionLeftDown => PtzCommand.directionLeftUp,
+        PtzCommand.directionRightDown => PtzCommand.directionRightUp,
+        _ => cmd,
+      };
+    }
+    return cmd;
+  }
+
   ChannelEntity copyWith({
     int? index,
     String? name,
     bool? isDualLens,
+    bool? isPtzPanInverted,
+    bool? isPtzTiltInverted,
   }) {
     return ChannelEntity(
       index: index ?? this.index,
       name: name ?? this.name,
       isDualLens: isDualLens ?? this.isDualLens,
+      isPtzPanInverted: isPtzPanInverted ?? this.isPtzPanInverted,
+      isPtzTiltInverted: isPtzTiltInverted ?? this.isPtzTiltInverted,
     );
   }
 
@@ -65,6 +101,8 @@ class ChannelEntity {
     'index': index,
     'name': name,
     'isDualLens': isDualLens,
+    'isPtzPanInverted': isPtzPanInverted,
+    'isPtzTiltInverted': isPtzTiltInverted,
   };
 
   factory ChannelEntity.fromJson(Map<String, dynamic> json) {
@@ -72,10 +110,16 @@ class ChannelEntity {
     final String rawName = json['name'] is String ? json['name'] as String : '';
     final bool dual =
         json['isDualLens'] is bool ? json['isDualLens'] as bool : false;
+    final bool panInvert =
+        json['isPtzPanInverted'] is bool ? json['isPtzPanInverted'] as bool : false;
+    final bool tiltInvert =
+        json['isPtzTiltInverted'] is bool ? json['isPtzTiltInverted'] as bool : false;
     return ChannelEntity(
       index: idx,
       name: rawName.isEmpty ? 'CANAL ${idx + 1}' : rawName,
       isDualLens: dual,
+      isPtzPanInverted: panInvert,
+      isPtzTiltInverted: tiltInvert,
     );
   }
 }

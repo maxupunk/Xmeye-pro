@@ -1,0 +1,111 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xmeye_local_pro/domain/entities/device_entity.dart';
+
+void main() {
+  group('Controle PTZ e Inversão Geométrica de Direção', () {
+    test('1. ChannelEntity com isPtzPanInverted e isPtzTiltInverted padrão é falso', () {
+      const ChannelEntity ch = ChannelEntity(index: 0, name: 'Entrada');
+      expect(ch.isPtzPanInverted, isFalse);
+      expect(ch.isPtzTiltInverted, isFalse);
+    });
+
+    test('2. ChannelEntity serializa e deserializa flags de inversão PTZ corretamente', () {
+      const ChannelEntity ch = ChannelEntity(
+        index: 7,
+        name: 'CH-08 Terraço',
+        isDualLens: false,
+        isPtzPanInverted: true,
+        isPtzTiltInverted: true,
+      );
+
+      final Map<String, dynamic> json = ch.toJson();
+      expect(json['isPtzPanInverted'], isTrue);
+      expect(json['isPtzTiltInverted'], isTrue);
+
+      final ChannelEntity reconstructed = ChannelEntity.fromJson(json);
+      expect(reconstructed.index, 7);
+      expect(reconstructed.name, 'CH-08 Terraço');
+      expect(reconstructed.isPtzPanInverted, isTrue);
+      expect(reconstructed.isPtzTiltInverted, isTrue);
+    });
+
+    test('3. Inversão Horizontal (Pan Invert): Inverte Esquerda <-> Direita e diagonais', () {
+      const ChannelEntity ch = ChannelEntity(
+        index: 7,
+        name: 'CH-08 Terraço',
+        isPtzPanInverted: true,
+        isPtzTiltInverted: false,
+      );
+
+      // Direções horizontais invertidas
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeft), PtzCommand.directionRight);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRight), PtzCommand.directionLeft);
+
+      // Diagonais invertidas horizontalmente
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeftUp), PtzCommand.directionRightUp);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRightUp), PtzCommand.directionLeftUp);
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeftDown), PtzCommand.directionRightDown);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRightDown), PtzCommand.directionLeftDown);
+
+      // Verticais permanecem inalteradas
+      expect(ch.adjustPtzCommand(PtzCommand.directionUp), PtzCommand.directionUp);
+      expect(ch.adjustPtzCommand(PtzCommand.directionDown), PtzCommand.directionDown);
+
+      // Ópticos e presets nunca devem ser alterados
+      expect(ch.adjustPtzCommand(PtzCommand.zoomWide), PtzCommand.zoomWide);
+      expect(ch.adjustPtzCommand(PtzCommand.zoomTile), PtzCommand.zoomTile);
+      expect(ch.adjustPtzCommand(PtzCommand.gotoPreset), PtzCommand.gotoPreset);
+    });
+
+    test('4. Inversão Vertical (Tilt Invert): Inverte Cima <-> Baixo e diagonais', () {
+      const ChannelEntity ch = ChannelEntity(
+        index: 2,
+        name: 'CH-03 Câmera Teto',
+        isPtzPanInverted: false,
+        isPtzTiltInverted: true,
+      );
+
+      expect(ch.adjustPtzCommand(PtzCommand.directionUp), PtzCommand.directionDown);
+      expect(ch.adjustPtzCommand(PtzCommand.directionDown), PtzCommand.directionUp);
+
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeftUp), PtzCommand.directionLeftDown);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRightUp), PtzCommand.directionRightDown);
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeftDown), PtzCommand.directionLeftUp);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRightDown), PtzCommand.directionRightUp);
+
+      // Horizontais permanecem inalteradas
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeft), PtzCommand.directionLeft);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRight), PtzCommand.directionRight);
+    });
+
+    test('5. Inversão Completa (Pan & Tilt Invert): Todos os eixos invertidos', () {
+      const ChannelEntity ch = ChannelEntity(
+        index: 5,
+        name: 'CH-06 Invertida Total',
+        isPtzPanInverted: true,
+        isPtzTiltInverted: true,
+      );
+
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeft), PtzCommand.directionRight);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRight), PtzCommand.directionLeft);
+      expect(ch.adjustPtzCommand(PtzCommand.directionUp), PtzCommand.directionDown);
+      expect(ch.adjustPtzCommand(PtzCommand.directionDown), PtzCommand.directionUp);
+
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeftUp), PtzCommand.directionRightDown);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRightDown), PtzCommand.directionLeftUp);
+      expect(ch.adjustPtzCommand(PtzCommand.directionRightUp), PtzCommand.directionLeftDown);
+      expect(ch.adjustPtzCommand(PtzCommand.directionLeftDown), PtzCommand.directionRightUp);
+    });
+
+    test('6. ChannelEntity copyWith preserva ou atualiza flags independentemente', () {
+      const ChannelEntity original = ChannelEntity(index: 1, name: 'Original');
+      final ChannelEntity withPan = original.copyWith(isPtzPanInverted: true);
+      expect(withPan.isPtzPanInverted, isTrue);
+      expect(withPan.isPtzTiltInverted, isFalse);
+
+      final ChannelEntity withTilt = withPan.copyWith(isPtzTiltInverted: true);
+      expect(withTilt.isPtzPanInverted, isTrue);
+      expect(withTilt.isPtzTiltInverted, isTrue);
+    });
+  });
+}

@@ -69,6 +69,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
   bool _showPtzPanel = false;
   int _ptzStepSpeed = 4;
   int _presetNumber = 1;
+  Timer? _ptzWatchdogTimer;
+  Timer? _ptzPulseStopTimer;
+  DateTime? _ptzStartTime;
+  PtzCommand? _activePtzCommand;
+  int _activePtzChannel = -1;
+  bool _isPtzMoving = false;
   final ScrollController _channelScrollController = ScrollController();
   final ScrollController _bottomScrollController = ScrollController();
 
@@ -500,11 +506,110 @@ class _MonitorScreenState extends State<MonitorScreen> {
     }
   }
 
-  Future<void> _sendPtzCommand(
-    PtzCommand cmd, {
-    bool stop = false,
-    int preset = -1,
-  }) async {
+  PtzCommand _resolvePtzCommand(PtzCommand original) {
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    if (_selectedChannel < 0 || _selectedChannel >= channels.length) {
+      return original;
+    }
+    return channels[_selectedChannel].adjustPtzCommand(original);
+  }
+
+  Future<void> _startPtzCommand(PtzCommand cmd) async {
+    final DvripClient? client = _ptzClient;
+    if (client == null || !client.isConnected) {
+      return;
+    }
+
+    _ptzWatchdogTimer?.cancel();
+    _ptzPulseStopTimer?.cancel();
+
+    final PtzCommand adjusted = _resolvePtzCommand(cmd);
+
+    // Se havia comando diferente em andamento, garante parada prévia
+    if (_isPtzMoving && _activePtzCommand != null && _activePtzCommand != adjusted) {
+      await _executePtzStop();
+    }
+
+    _activePtzCommand = adjusted;
+    _activePtzChannel = _selectedChannel;
+    _ptzStartTime = DateTime.now();
+    _isPtzMoving = true;
+
+    await client.sendPtz(
+      channel: _selectedChannel,
+      command: adjusted,
+      step: _ptzStepSpeed,
+      stop: false,
+    );
+
+    // Watchdog de segurança máxima: desliga o motor após 1.8s
+    // caso o evento de soltar seja perdido pela interface ou sistema operacional.
+    _ptzWatchdogTimer = Timer(const Duration(milliseconds: 1800), () {
+      _stopPtzCommand();
+    });
+  }
+
+  void _stopPtzCommand() {
+    _ptzWatchdogTimer?.cancel();
+    if (!_isPtzMoving && _activePtzCommand == null) {
+      return;
+    }
+
+    final DateTime? start = _ptzStartTime;
+    final int elapsedMs =
+        start != null ? DateTime.now().difference(start).inMilliseconds : 999;
+    const int minPulseMs = 280;
+
+    if (elapsedMs < minPulseMs) {
+      // Garante pulso mínimo de 280ms para cliques rápidos
+      final int remaining = minPulseMs - elapsedMs;
+      _ptzPulseStopTimer?.cancel();
+      _ptzPulseStopTimer = Timer(Duration(milliseconds: remaining), () {
+        _executePtzStop();
+      });
+    } else {
+      _executePtzStop();
+    }
+  }
+
+  Future<void> _executePtzStop() async {
+    _ptzWatchdogTimer?.cancel();
+    _ptzPulseStopTimer?.cancel();
+
+    final PtzCommand? cmd = _activePtzCommand;
+    final int channel =
+        _activePtzChannel >= 0 ? _activePtzChannel : _selectedChannel;
+
+    _activePtzCommand = null;
+    _isPtzMoving = false;
+    _ptzStartTime = null;
+
+    final DvripClient? client = _ptzClient;
+    if (cmd == null || client == null || !client.isConnected) {
+      return;
+    }
+
+    // Parada principal
+    await client.sendPtz(
+      channel: channel,
+      command: cmd,
+      step: 0,
+      stop: true,
+    );
+
+    // Pulso de parada redundante após 100ms
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (client.isConnected) {
+      await client.sendPtz(
+        channel: channel,
+        command: cmd,
+        step: 0,
+        stop: true,
+      );
+    }
+  }
+
+  Future<void> _sendPresetCommand(PtzCommand cmd, {required int preset}) async {
     final DvripClient? client = _ptzClient;
     if (client == null || !client.isConnected) {
       return;
@@ -514,12 +619,111 @@ class _MonitorScreenState extends State<MonitorScreen> {
       command: cmd,
       step: _ptzStepSpeed,
       preset: preset,
-      stop: stop,
+      stop: false,
     );
+  }
+
+  Future<void> _togglePtzPanInvert() async {
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    if (_selectedChannel < 0 || _selectedChannel >= channels.length) return;
+    final ChannelEntity ch = channels[_selectedChannel];
+    final bool newVal = !ch.isPtzPanInverted;
+
+    final ChannelEntity updatedCh = ch.copyWith(isPtzPanInverted: newVal);
+    final List<ChannelEntity> newChannels = List<ChannelEntity>.from(channels);
+    newChannels[_selectedChannel] = updatedCh;
+    final DeviceEntity updatedDev = _device.copyWith(channels: newChannels);
+
+    setState(() => _device = updatedDev);
+    await widget.repository.saveDevice(updatedDev);
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            newVal
+                ? 'Controle horizontal invertido para ${ch.name}'
+                : 'Controle horizontal normal para ${ch.name}',
+          ),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    }
+  }
+
+  Future<void> _togglePtzTiltInvert() async {
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    if (_selectedChannel < 0 || _selectedChannel >= channels.length) return;
+    final ChannelEntity ch = channels[_selectedChannel];
+    final bool newVal = !ch.isPtzTiltInverted;
+
+    final ChannelEntity updatedCh = ch.copyWith(isPtzTiltInverted: newVal);
+    final List<ChannelEntity> newChannels = List<ChannelEntity>.from(channels);
+    newChannels[_selectedChannel] = updatedCh;
+    final DeviceEntity updatedDev = _device.copyWith(channels: newChannels);
+
+    setState(() => _device = updatedDev);
+    await widget.repository.saveDevice(updatedDev);
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            newVal
+                ? 'Controle vertical invertido para ${ch.name}'
+                : 'Controle vertical normal para ${ch.name}',
+          ),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    }
+  }
+
+  Future<void> _autoDetectPtzInversion(int channelIndex) async {
+    final DvripClient? client = _ptzClient;
+    if (client == null || !client.isConnected) return;
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    if (channelIndex < 0 || channelIndex >= channels.length) return;
+    final ChannelEntity ch = channels[channelIndex];
+
+    try {
+      final Result<Map<String, dynamic>> res =
+          await client.fetchCameraParam(channelIndex);
+      if (res is Success<Map<String, dynamic>>) {
+        final Map<String, dynamic> data = res.value;
+        final String mirror = data['PictureMirror']?.toString() ?? '';
+        final String flip = data['PictureFlip']?.toString() ?? '';
+
+        final bool shouldInvertPan = mirror == '0x00000001' || mirror == '1';
+        final bool shouldInvertTilt = flip == '0x00000001' || flip == '1';
+
+        if ((shouldInvertPan && !ch.isPtzPanInverted) ||
+            (shouldInvertTilt && !ch.isPtzTiltInverted)) {
+          final ChannelEntity updatedCh = ch.copyWith(
+            isPtzPanInverted: shouldInvertPan || ch.isPtzPanInverted,
+            isPtzTiltInverted: shouldInvertTilt || ch.isPtzTiltInverted,
+          );
+          final List<ChannelEntity> newChannels =
+              List<ChannelEntity>.from(channels);
+          newChannels[channelIndex] = updatedCh;
+          final DeviceEntity updatedDev =
+              _device.copyWith(channels: newChannels);
+          if (mounted) {
+            setState(() => _device = updatedDev);
+          }
+          await widget.repository.saveDevice(updatedDev);
+        }
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _ptzWatchdogTimer?.cancel();
+    _ptzPulseStopTimer?.cancel();
+    _executePtzStop();
     _bitrateTimer?.cancel();
     _ptzClient?.close();
     for (final LiveChannelProxy proxy in _proxies.values) {
@@ -811,8 +1015,14 @@ class _MonitorScreenState extends State<MonitorScreen> {
                       icon: Icons.control_camera,
                       label: 'PTZ',
                       isActive: _showPtzPanel,
-                      onTap: () =>
-                          setState(() => _showPtzPanel = !_showPtzPanel),
+                      onTap: () {
+                        setState(() => _showPtzPanel = !_showPtzPanel);
+                        if (_showPtzPanel) {
+                          _autoDetectPtzInversion(_selectedChannel);
+                        } else {
+                          _stopPtzCommand();
+                        }
+                      },
                     ),
                     _buildCenterAction(
                       icon: Icons.tune,
@@ -1295,7 +1505,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
       _MonitorFuncItem(
         icon: Icons.control_camera,
         title: 'PTZ / Console',
-        onTap: () => setState(() => _showPtzPanel = true),
+        onTap: () {
+          setState(() => _showPtzPanel = true);
+          _autoDetectPtzInversion(_selectedChannel);
+        },
       ),
       _MonitorFuncItem(
         icon: Icons.high_quality,
@@ -1407,6 +1620,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
     });
     _syncVisiblePlayers();
     _scrollToSelectedChannel(safeChannel);
+    if (_showPtzPanel) {
+      _autoDetectPtzInversion(safeChannel);
+    }
   }
 
   void _stepChannel(int delta) {
@@ -1703,25 +1919,98 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   Widget _buildPtzConsole() {
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    final ChannelEntity currentChannel = _selectedChannel < channels.length
+        ? channels[_selectedChannel]
+        : ChannelEntity(index: _selectedChannel, name: 'Canal ${_selectedChannel + 1}');
+
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: SingleChildScrollView(
         child: Column(
           children: <Widget>[
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: <Widget>[
-                const Icon(Icons.control_camera, color: XmeyeColors.primary),
-                const SizedBox(width: 8),
-                Text(
-                  'Console PTZ — Canal ${_selectedChannel + 1}',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(Icons.control_camera, color: XmeyeColors.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Console PTZ — ${currentChannel.codeLabel} (${currentChannel.name})',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
                 ),
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: () => setState(() => _showPtzPanel = false),
-                  icon: const Icon(Icons.close, size: 18),
-                  label: const Text('Voltar ao Menu'),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    FilterChip(
+                      avatar: Icon(
+                        Icons.swap_horiz,
+                        size: 16,
+                        color: currentChannel.isPtzPanInverted
+                            ? XmeyeColors.primary
+                            : XmeyeColors.textSecondary,
+                      ),
+                      label: Text(
+                        'Inverter E/D',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: currentChannel.isPtzPanInverted
+                              ? XmeyeColors.primary
+                              : XmeyeColors.textPrimary,
+                          fontWeight: currentChannel.isPtzPanInverted
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                        ),
+                      ),
+                      selected: currentChannel.isPtzPanInverted,
+                      selectedColor: XmeyeColors.primary.withValues(alpha: 0.15),
+                      checkmarkColor: XmeyeColors.primary,
+                      onSelected: (_) => _togglePtzPanInvert(),
+                    ),
+                    const SizedBox(width: 6),
+                    FilterChip(
+                      avatar: Icon(
+                        Icons.swap_vert,
+                        size: 16,
+                        color: currentChannel.isPtzTiltInverted
+                            ? XmeyeColors.primary
+                            : XmeyeColors.textSecondary,
+                      ),
+                      label: Text(
+                        'Inverter C/B',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: currentChannel.isPtzTiltInverted
+                              ? XmeyeColors.primary
+                              : XmeyeColors.textPrimary,
+                          fontWeight: currentChannel.isPtzTiltInverted
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                        ),
+                      ),
+                      selected: currentChannel.isPtzTiltInverted,
+                      selectedColor: XmeyeColors.primary.withValues(alpha: 0.15),
+                      checkmarkColor: XmeyeColors.primary,
+                      onSelected: (_) => _togglePtzTiltInvert(),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: () {
+                        _stopPtzCommand();
+                        setState(() => _showPtzPanel = false);
+                      },
+                      icon: const Icon(Icons.close, size: 18),
+                      label: const Text('Voltar ao Menu'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1745,10 +2034,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
                       _ptzDirButton(Icons.north, PtzCommand.directionUp),
                       _ptzDirButton(Icons.north_east, PtzCommand.directionRightUp),
                       _ptzDirButton(Icons.west, PtzCommand.directionLeft),
-                      const Center(
+                      Center(
                         child: Icon(
-                          Icons.gamepad_outlined,
-                          color: XmeyeColors.primary,
+                          _isPtzMoving ? Icons.autorenew : Icons.gamepad_outlined,
+                          color: _isPtzMoving ? XmeyeColors.recordMotion : XmeyeColors.primary,
                         ),
                       ),
                       _ptzDirButton(Icons.east, PtzCommand.directionRight),
@@ -1812,7 +2101,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                           ),
                           const Spacer(),
                           OutlinedButton(
-                            onPressed: () => _sendPtzCommand(
+                            onPressed: () => _sendPresetCommand(
                               PtzCommand.gotoPreset,
                               preset: _presetNumber,
                             ),
@@ -1820,7 +2109,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                           ),
                           const SizedBox(width: 6),
                           OutlinedButton(
-                            onPressed: () => _sendPtzCommand(
+                            onPressed: () => _sendPresetCommand(
                               PtzCommand.setPreset,
                               preset: _presetNumber,
                             ),
@@ -1841,9 +2130,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   Widget _ptzDirButton(IconData icon, PtzCommand command) {
     return GestureDetector(
-      onTapDown: (_) => _sendPtzCommand(command, stop: false),
-      onTapUp: (_) => _sendPtzCommand(command, stop: true),
-      onTapCancel: () => _sendPtzCommand(command, stop: true),
+      onTapDown: (_) => _startPtzCommand(command),
+      onTapUp: (_) => _stopPtzCommand(),
+      onTapCancel: () => _stopPtzCommand(),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: XmeyeColors.background,
@@ -1856,9 +2145,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   Widget _ptzHoldChip(String label, PtzCommand command) {
     return GestureDetector(
-      onTapDown: (_) => _sendPtzCommand(command, stop: false),
-      onTapUp: (_) => _sendPtzCommand(command, stop: true),
-      onTapCancel: () => _sendPtzCommand(command, stop: true),
+      onTapDown: (_) => _startPtzCommand(command),
+      onTapUp: (_) => _stopPtzCommand(),
+      onTapCancel: () => _stopPtzCommand(),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
