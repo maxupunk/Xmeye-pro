@@ -181,17 +181,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: XmeyeColors.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(
-                    Icons.shield_outlined,
-                    color: XmeyeColors.primary,
-                    size: 32,
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset(
+                    'assets/images/app_icon.png',
+                    width: 54,
+                    height: 54,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: 54,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        color: XmeyeColors.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(
+                        Icons.videocam_outlined,
+                        color: XmeyeColors.primary,
+                        size: 30,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 14),

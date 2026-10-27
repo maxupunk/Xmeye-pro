@@ -230,7 +230,27 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Lista de Dispositivos (Local)'),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.asset(
+                'assets/images/app_icon.png',
+                width: 24,
+                height: 24,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const Icon(
+                  Icons.videocam_outlined,
+                  color: XmeyeColors.primary,
+                  size: 22,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Text('Dispositivos Locais'),
+          ],
+        ),
         actions: <Widget>[
           IconButton(
             tooltip: 'Atualizar Status na Rede Local',
@@ -241,13 +261,13 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.sync),
+                : const Icon(Icons.sync_rounded),
           ),
           IconButton(
             tooltip: 'Adicionar Dispositivo (+)',
             onPressed: () => _openAddOrEditDevice(),
             icon: const Icon(
-              Icons.add_circle_outline,
+              Icons.add_circle_outline_rounded,
               color: XmeyeColors.primary,
               size: 26,
             ),

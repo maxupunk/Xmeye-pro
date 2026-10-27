@@ -1007,7 +1007,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: <Widget>[
                     _buildCenterAction(
-                      icon: _isMuted ? Icons.volume_off : Icons.volume_up,
+                      icon: _isMuted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
                       label: _isMuted ? 'Sem Áudio' : 'Áudio Ativo',
                       isActive: !_isMuted,
                       onTap: () {
@@ -1027,7 +1027,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                       onTap: _toggleSelectedQuality,
                     ),
                     _buildCenterAction(
-                      icon: Icons.control_camera,
+                      icon: Icons.control_camera_outlined,
                       label: 'PTZ',
                       isActive: _showPtzPanel,
                       onTap: () {
@@ -1040,7 +1040,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                       },
                     ),
                     _buildCenterAction(
-                      icon: Icons.tune,
+                      icon: Icons.tune_outlined,
                       label: 'Config NVR',
                       onTap: () {
                         Navigator.of(context).push(
@@ -1055,7 +1055,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                       },
                     ),
                     _buildCenterAction(
-                      icon: Icons.refresh,
+                      icon: Icons.sync_rounded,
                       label: 'Reconectar',
                       onTap: () => _openChannelStream(
                         _selectedChannel,
@@ -1480,31 +1480,31 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
     final List<_MonitorFuncItem> items = <_MonitorFuncItem>[
       _MonitorFuncItem(
-        icon: Icons.crop_square,
+        icon: Icons.crop_square_outlined,
         title: '1 Tela',
         isSelected: _gridCount == 1,
         onTap: () => _setGridLayout(1),
       ),
       _MonitorFuncItem(
-        icon: Icons.grid_view,
+        icon: Icons.grid_view_outlined,
         title: '4 Telas',
         isSelected: _gridCount == 4,
         onTap: () => _setGridLayout(4),
       ),
       _MonitorFuncItem(
-        icon: Icons.apps,
+        icon: Icons.grid_on_outlined,
         title: '9 Telas',
         isSelected: _gridCount == 9,
         onTap: () => _setGridLayout(9),
       ),
       _MonitorFuncItem(
-        icon: Icons.grid_4x4,
+        icon: Icons.grid_4x4_outlined,
         title: '16 Telas',
         isSelected: _gridCount == 16,
         onTap: () => _setGridLayout(16),
       ),
       _MonitorFuncItem(
-        icon: Icons.history,
+        icon: Icons.history_toggle_off_outlined,
         title: 'Reprodução Remota',
         onTap: () {
           Navigator.of(context).push(
@@ -1518,7 +1518,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
         },
       ),
       _MonitorFuncItem(
-        icon: Icons.control_camera,
+        icon: Icons.gamepad_outlined,
         title: 'PTZ / Console',
         onTap: () {
           setState(() => _showPtzPanel = true);
@@ -1526,12 +1526,12 @@ class _MonitorScreenState extends State<MonitorScreen> {
         },
       ),
       _MonitorFuncItem(
-        icon: Icons.high_quality,
+        icon: Icons.high_quality_outlined,
         title: 'Alternar HD / SD',
         onTap: _toggleSelectedQuality,
       ),
       _MonitorFuncItem(
-        icon: Icons.fullscreen,
+        icon: Icons.fullscreen_outlined,
         title: 'Tela Cheia',
         onTap: () => setState(() => _isFullscreen = true),
       ),
@@ -2045,20 +2045,20 @@ class _MonitorScreenState extends State<MonitorScreen> {
                     mainAxisSpacing: 4,
                     crossAxisSpacing: 4,
                     children: <Widget>[
-                      _ptzDirButton(Icons.north_west, PtzCommand.directionLeftUp),
-                      _ptzDirButton(Icons.north, PtzCommand.directionUp),
-                      _ptzDirButton(Icons.north_east, PtzCommand.directionRightUp),
-                      _ptzDirButton(Icons.west, PtzCommand.directionLeft),
+                      _ptzDirButton(Icons.north_west_rounded, PtzCommand.directionLeftUp),
+                      _ptzDirButton(Icons.north_rounded, PtzCommand.directionUp),
+                      _ptzDirButton(Icons.north_east_rounded, PtzCommand.directionRightUp),
+                      _ptzDirButton(Icons.west_rounded, PtzCommand.directionLeft),
                       Center(
                         child: Icon(
-                          _isPtzMoving ? Icons.autorenew : Icons.gamepad_outlined,
+                          _isPtzMoving ? Icons.autorenew_rounded : Icons.videocam_outlined,
                           color: _isPtzMoving ? XmeyeColors.recordMotion : XmeyeColors.primary,
                         ),
                       ),
-                      _ptzDirButton(Icons.east, PtzCommand.directionRight),
-                      _ptzDirButton(Icons.south_west, PtzCommand.directionLeftDown),
-                      _ptzDirButton(Icons.south, PtzCommand.directionDown),
-                      _ptzDirButton(Icons.south_east, PtzCommand.directionRightDown),
+                      _ptzDirButton(Icons.east_rounded, PtzCommand.directionRight),
+                      _ptzDirButton(Icons.south_west_rounded, PtzCommand.directionLeftDown),
+                      _ptzDirButton(Icons.south_rounded, PtzCommand.directionDown),
+                      _ptzDirButton(Icons.south_east_rounded, PtzCommand.directionRightDown),
                     ],
                   ),
                 ),

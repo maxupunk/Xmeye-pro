@@ -544,8 +544,8 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
                           tooltip: _isPlaying ? 'Pausar' : 'Reproduzir',
                           icon: Icon(
                             _isPlaying
-                                ? Icons.pause_circle_filled
-                                : Icons.play_circle_fill,
+                                ? Icons.pause_circle_outline_rounded
+                                : Icons.play_circle_outline_rounded,
                             color: Colors.white,
                             size: 28,
                           ),
@@ -554,7 +554,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
                         IconButton(
                           tooltip: 'Evento Anterior',
                           icon: const Icon(
-                            Icons.skip_previous,
+                            Icons.skip_previous_rounded,
                             color: Colors.white,
                             size: 22,
                           ),
@@ -563,7 +563,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
                         IconButton(
                           tooltip: 'Voltar 10 segundos',
                           icon: const Icon(
-                            Icons.replay_10,
+                            Icons.replay_10_rounded,
                             color: Colors.white,
                             size: 20,
                           ),
@@ -573,7 +573,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
                         IconButton(
                           tooltip: 'Avançar 10 segundos',
                           icon: const Icon(
-                            Icons.forward_10,
+                            Icons.forward_10_rounded,
                             color: Colors.white,
                             size: 20,
                           ),
@@ -583,7 +583,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
                         IconButton(
                           tooltip: 'Próximo Evento',
                           icon: const Icon(
-                            Icons.skip_next,
+                            Icons.skip_next_rounded,
                             color: Colors.white,
                             size: 22,
                           ),

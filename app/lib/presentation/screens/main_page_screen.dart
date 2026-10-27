@@ -53,18 +53,18 @@ class _MainPageScreenState extends State<MainPageScreen> {
         },
         destinations: const <NavigationDestination>[
           NavigationDestination(
-            icon: Icon(Icons.dns_outlined),
-            selectedIcon: Icon(Icons.dns, color: XmeyeColors.primary),
+            icon: Icon(Icons.videocam_outlined),
+            selectedIcon: Icon(Icons.videocam_rounded, color: XmeyeColors.primary),
             label: 'Dispositivos',
           ),
           NavigationDestination(
-            icon: Icon(Icons.photo_library_outlined),
-            selectedIcon: Icon(Icons.photo_library, color: XmeyeColors.primary),
+            icon: Icon(Icons.photo_outlined),
+            selectedIcon: Icon(Icons.photo_rounded, color: XmeyeColors.primary),
             label: 'Álbum Local',
           ),
           NavigationDestination(
-            icon: Icon(Icons.tune_outlined),
-            selectedIcon: Icon(Icons.tune, color: XmeyeColors.primary),
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings_rounded, color: XmeyeColors.primary),
             label: 'Configurações',
           ),
         ],
