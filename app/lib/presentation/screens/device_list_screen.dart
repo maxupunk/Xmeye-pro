@@ -369,12 +369,17 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     final bool isExpanded = _expandedDeviceIds.contains(device.id);
     final List<ChannelEntity> channels = device.effectiveChannels;
     final String? errorMsg = _deviceErrors[device.id];
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Card(
+      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           InkWell(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
             onTap: () => _openMonitor(
               device,
               initialChannel: 0,
@@ -394,7 +399,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(
-                      device.channelCount > 1 ? Icons.dns : Icons.videocam,
+                      device.channelCount > 1
+                          ? Icons.dns_rounded
+                          : Icons.videocam_rounded,
                       color: device.isOnline
                           ? XmeyeColors.primary
                           : XmeyeColors.textSecondary,
@@ -415,6 +422,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                                   fontWeight: FontWeight.w600,
                                   color: XmeyeColors.textPrimary,
                                 ),
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -462,6 +470,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                             fontSize: 12.5,
                             color: XmeyeColors.textSecondary,
                           ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                         ),
                         if (errorMsg != null) ...<Widget>[
                           const SizedBox(height: 4),
@@ -478,44 +488,13 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Reprodução Remota (Gravações)',
-                    icon: const Icon(
-                      Icons.history,
-                      color: XmeyeColors.primary,
-                    ),
-                    onPressed: () => _openPlayback(device),
-                  ),
-                  IconButton(
-                    tooltip: 'Configurações do NVR (Encode, Disco, Movimento, Rede)',
-                    icon: const Icon(
-                      Icons.tune,
-                      color: XmeyeColors.primary,
-                      size: 22,
-                    ),
-                    onPressed: () => _openNvrSettings(device),
-                  ),
-                  IconButton(
-                    tooltip: 'Editar Credenciais / IP',
-                    icon: const Icon(
-                      Icons.edit_outlined,
-                      size: 20,
-                      color: XmeyeColors.textSecondary,
-                    ),
-                    onPressed: () => _openAddOrEditDevice(device),
-                  ),
-                  IconButton(
-                    tooltip: 'Excluir Dispositivo',
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 20,
-                      color: XmeyeColors.recordRed,
-                    ),
-                    onPressed: () => _confirmDeleteDevice(device),
-                  ),
-                  IconButton(
                     tooltip: isExpanded ? 'Recolher Canais' : 'Expandir Canais',
                     icon: Icon(
-                      isExpanded ? Icons.expand_less : Icons.expand_more,
+                      isExpanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      color: XmeyeColors.textSecondary,
+                      size: 26,
                     ),
                     onPressed: () {
                       setState(() {
@@ -531,6 +510,53 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
               ),
             ),
           ),
+          const Divider(height: 1, thickness: 0.8),
+          Container(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : const Color(0xFFFAFAFC),
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: _buildDeviceActionButton(
+                    icon: Icons.history_rounded,
+                    label: 'Gravações',
+                    color: XmeyeColors.primary,
+                    tooltip: 'Reprodução Remota (Gravações)',
+                    onTap: () => _openPlayback(device),
+                  ),
+                ),
+                Expanded(
+                  child: _buildDeviceActionButton(
+                    icon: Icons.tune_rounded,
+                    label: 'Config NVR',
+                    color: XmeyeColors.primary,
+                    tooltip: 'Configurações do NVR (Encode, Disco, Movimento, Rede)',
+                    onTap: () => _openNvrSettings(device),
+                  ),
+                ),
+                Expanded(
+                  child: _buildDeviceActionButton(
+                    icon: Icons.edit_outlined,
+                    label: 'Editar',
+                    color: XmeyeColors.textSecondary,
+                    tooltip: 'Editar Credenciais / IP',
+                    onTap: () => _openAddOrEditDevice(device),
+                  ),
+                ),
+                Expanded(
+                  child: _buildDeviceActionButton(
+                    icon: Icons.delete_outline_rounded,
+                    label: 'Excluir',
+                    color: XmeyeColors.recordRed,
+                    tooltip: 'Excluir Dispositivo',
+                    onTap: () => _confirmDeleteDevice(device),
+                  ),
+                ),
+              ],
+            ),
+          ),
           if (isExpanded) ...<Widget>[
             const Divider(height: 1),
             Padding(
@@ -539,6 +565,45 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildDeviceActionButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(icon, size: 20, color: color),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: color,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
