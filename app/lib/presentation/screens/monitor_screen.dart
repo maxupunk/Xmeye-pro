@@ -15,6 +15,7 @@ import '../../data/repositories/local_device_repository.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
+import '../widgets/surveillance_zoom_viewer.dart';
 import 'nvr_settings_screen.dart';
 import 'playback_screen.dart';
 
@@ -70,7 +71,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
   bool _showOverlayControls = true;
   bool _showPtzOverlay = false;
   Timer? _overlayTimer;
-  double _swipeDragAccumulator = 0.0;
   int _ptzStepSpeed = 4;
   int _presetNumber = 1;
   Timer? _ptzWatchdogTimer;
@@ -1282,169 +1282,198 @@ class _MonitorScreenState extends State<MonitorScreen> {
     final String? errorMsg = _channelErrors[channelIdx];
     final bool isDualLens = _dualLensChannels.contains(channelIdx);
 
-    return GestureDetector(
-      onTap: isValidChannel
-          ? () {
-              setState(() => _selectedChannel = channelIdx);
-              _applyAudioFocus();
-              _toggleOverlayControls();
-            }
-          : _toggleOverlayControls,
-      onDoubleTap: isValidChannel ? () => _onCellDoubleTap(channelIdx) : null,
-      child: Container(
-        decoration: BoxDecoration(
-          color: XmeyeColors.videoCellBg,
-          border: Border.all(
-            color: isSelected ? XmeyeColors.onlineBlue : Colors.black87,
-            width: isSelected ? 2.0 : 0.6,
+    final VoidCallback handleTap = isValidChannel
+        ? () {
+            setState(() => _selectedChannel = channelIdx);
+            _applyAudioFocus();
+            _toggleOverlayControls();
+          }
+        : _toggleOverlayControls;
+    final VoidCallback? handleDoubleTap =
+        isValidChannel ? () => _onCellDoubleTap(channelIdx) : null;
+
+    if (!isValidChannel) {
+      return GestureDetector(
+        onTap: handleTap,
+        child: Container(
+          decoration: BoxDecoration(
+            color: XmeyeColors.videoCellBg,
+            border: Border.all(
+              color: Colors.black87,
+              width: 0.6,
+            ),
+          ),
+          child: const Center(
+            child: Text(
+              'Sem Canal',
+              style: TextStyle(color: Colors.white38, fontSize: 12),
+            ),
           ),
         ),
-        child: !isValidChannel
-            ? const Center(
-                child: Text(
-                  'Sem Canal',
-                  style: TextStyle(color: Colors.white38, fontSize: 12),
-                ),
-              )
-            : Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  if (errorMsg != null)
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            const Icon(
-                              Icons.videocam_off_outlined,
-                              color: Colors.white54,
-                              size: 28,
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: XmeyeColors.videoCellBg,
+        border: Border.all(
+          color: isSelected ? XmeyeColors.onlineBlue : Colors.black87,
+          width: isSelected ? 2.0 : 0.6,
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          SurveillanceZoomViewer(
+            key: ValueKey<String>(
+              'zoom_ch_${channelIdx}_${subLens?.name ?? 'full'}',
+            ),
+            enabled: controller != null && errorMsg == null,
+            onTap: handleTap,
+            onDoubleTapDefault: handleDoubleTap,
+            onSwipeLeft: _nextPageOrChannel,
+            onSwipeRight: _prevPageOrChannel,
+            child: errorMsg != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const Icon(
+                            Icons.videocam_off_outlined,
+                            color: Colors.white54,
+                            size: 28,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            errorMsg,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11.5,
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              errorMsg,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    )
-                  else if (controller != null)
-                    LayoutBuilder(
-                      builder: (BuildContext context, BoxConstraints constraints) {
-                        if (subLens != null) {
-                          final Alignment alignment = subLens == DualSubLens.top
-                              ? Alignment.topCenter
-                              : Alignment.bottomCenter;
-                          return ClipRect(
-                            child: OverflowBox(
-                              alignment: alignment,
-                              maxHeight: constraints.maxHeight * 2,
-                              child: SizedBox(
-                                width: constraints.maxWidth,
-                                height: constraints.maxHeight * 2,
-                                child: Video(
-                                  controller: controller,
-                                  controls: NoVideoControls,
-                                  fit: BoxFit.contain,
+                    ),
+                  )
+                : controller != null
+                    ? LayoutBuilder(
+                        builder: (BuildContext context, BoxConstraints constraints) {
+                          if (subLens != null) {
+                            final Alignment alignment = subLens == DualSubLens.top
+                                ? Alignment.topCenter
+                                : Alignment.bottomCenter;
+                            return ClipRect(
+                              child: OverflowBox(
+                                alignment: alignment,
+                                maxHeight: constraints.maxHeight * 2,
+                                child: SizedBox(
+                                  width: constraints.maxWidth,
+                                  height: constraints.maxHeight * 2,
+                                  child: Video(
+                                    controller: controller,
+                                    controls: NoVideoControls,
+                                    fit: BoxFit.contain,
+                                  ),
                                 ),
                               ),
-                            ),
-                          );
-                        }
+                            );
+                          }
 
-                        return Video(
-                          controller: controller,
-                          controls: NoVideoControls,
-                          fit: BoxFit.contain,
-                        );
-                      },
-                    )
-                  else
-                    const Center(
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: XmeyeColors.primary,
-                      ),
-                    ),
-                  Positioned(
-                    left: 6,
-                    top: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        chEntity != null
-                            ? '${chEntity.codeLabel} ${chEntity.name}${subLens != null ? (subLens == DualSubLens.top ? ' (Sup)' : ' (Inf)') : ''}'
-                            : 'CH-${channelIdx + 1}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
+                          return Video(
+                            controller: controller,
+                            controls: NoVideoControls,
+                            fit: BoxFit.contain,
+                          );
+                        },
+                      )
+                    : const Center(
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: XmeyeColors.primary,
                         ),
                       ),
-                    ),
+          ),
+          Positioned(
+            left: 6,
+            top: 6,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  chEntity != null
+                      ? '${chEntity.codeLabel} ${chEntity.name}${subLens != null ? (subLens == DualSubLens.top ? ' (Sup)' : ' (Inf)') : ''}'
+                      : 'CH-${channelIdx + 1}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
                   ),
-                  Positioned(
-                    right: 6,
-                    top: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: quality == StreamQuality.hdMain
-                            ? XmeyeColors.primary.withValues(alpha: 0.85)
-                            : Colors.black54,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        quality.label,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (isDualLens && subLens == null)
-                    Positioned(
-                      left: 6,
-                      bottom: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.amber.shade900.withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          isDoubleHeight ? '2 CÂMERAS • 2X ALTURA' : '2 CÂMERAS',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+                ),
               ),
+            ),
+          ),
+          Positioned(
+            right: 6,
+            top: 6,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5,
+                  vertical: 1.5,
+                ),
+                decoration: BoxDecoration(
+                  color: quality == StreamQuality.hdMain
+                      ? XmeyeColors.primary.withValues(alpha: 0.85)
+                      : Colors.black54,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  quality.label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (isDualLens && subLens == null)
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade900.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    isDoubleHeight ? '2 CÂMERAS • 2X ALTURA' : '2 CÂMERAS',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -2319,21 +2348,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: _toggleOverlayControls,
-      onHorizontalDragStart: (_) {
-        _swipeDragAccumulator = 0.0;
-      },
-      onHorizontalDragUpdate: (DragUpdateDetails details) {
-        _swipeDragAccumulator += details.delta.dx;
-      },
-      onHorizontalDragEnd: (DragEndDetails details) {
-        final double vx = details.primaryVelocity ?? 0;
-        if (vx < -220 || _swipeDragAccumulator < -45) {
-          _nextPageOrChannel();
-        } else if (vx > 220 || _swipeDragAccumulator > 45) {
-          _prevPageOrChannel();
-        }
-        _swipeDragAccumulator = 0.0;
-      },
       child: Container(
         color: Colors.black,
         width: double.infinity,

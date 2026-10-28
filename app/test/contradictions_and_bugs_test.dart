@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xmeye_local_pro/data/network/rtsp_url_builder.dart';
@@ -11,6 +12,7 @@ import 'package:xmeye_local_pro/data/repositories/local_device_repository.dart';
 import 'package:xmeye_local_pro/domain/entities/app_settings_entity.dart';
 import 'package:xmeye_local_pro/domain/entities/device_entity.dart';
 import 'package:xmeye_local_pro/main.dart';
+import 'package:xmeye_local_pro/presentation/widgets/surveillance_zoom_viewer.dart';
 
 void main() {
   group('Verificação e Resolução das Contradições e Erros', () {
@@ -395,6 +397,125 @@ void main() {
       expect(isSwipeTriggered(-45.0), isFalse);
       expect(isSwipeTriggered(55.0), isTrue);
       expect(isSwipeTriggered(-80.0), isTrue);
+    });
+
+    test('11. Zoom Digital CCTV: Matemática de Ponto Focal e Clamping de Bordas', () {
+      const Size viewport = Size(800, 450);
+
+      // 1. Escala <= 1.0 retorna matriz identidade exata (sem translação residual)
+      final Matrix4 identityResult = SurveillanceZoomViewer.computeZoomMatrix(
+        currentMatrix: Matrix4.identity(),
+        targetScale: 1.0,
+        focalPoint: const Offset(400, 225),
+        viewportSize: viewport,
+      );
+      expect(identityResult.getMaxScaleOnAxis(), 1.0);
+      expect(identityResult.entry(0, 3), 0.0);
+      expect(identityResult.entry(1, 3), 0.0);
+
+      // 2. Zoom de 2.0x exatamente no centro da tela (400, 225):
+      // tx deve ser -400 e ty deve ser -225 para manter o centro fixo
+      final Matrix4 centerZoom2x = SurveillanceZoomViewer.computeZoomMatrix(
+        currentMatrix: Matrix4.identity(),
+        targetScale: 2.0,
+        focalPoint: const Offset(400, 225),
+        viewportSize: viewport,
+      );
+      expect(centerZoom2x.getMaxScaleOnAxis(), 2.0);
+      expect(centerZoom2x.entry(0, 3), closeTo(-400.0, 0.01));
+      expect(centerZoom2x.entry(1, 3), closeTo(-225.0, 0.01));
+
+      // 3. Zoom no canto superior esquerdo (0, 0): translação fica em (0, 0) sem estourar positivo
+      final Matrix4 topLeftZoom = SurveillanceZoomViewer.computeZoomMatrix(
+        currentMatrix: Matrix4.identity(),
+        targetScale: 3.0,
+        focalPoint: Offset.zero,
+        viewportSize: viewport,
+      );
+      expect(topLeftZoom.getMaxScaleOnAxis(), 3.0);
+      expect(topLeftZoom.entry(0, 3), 0.0);
+      expect(topLeftZoom.entry(1, 3), 0.0);
+
+      // 4. Zoom no canto inferior direito (800, 450) a 3.0x:
+      // minTx = -(3 - 1) * 800 = -1600, minTy = -(3 - 1) * 450 = -900
+      final Matrix4 bottomRightZoom = SurveillanceZoomViewer.computeZoomMatrix(
+        currentMatrix: Matrix4.identity(),
+        targetScale: 3.0,
+        focalPoint: const Offset(800, 450),
+        viewportSize: viewport,
+      );
+      expect(bottomRightZoom.getMaxScaleOnAxis(), 3.0);
+      expect(bottomRightZoom.entry(0, 3), closeTo(-1600.0, 0.01));
+      expect(bottomRightZoom.entry(1, 3), closeTo(-900.0, 0.01));
+
+      // 5. Respeito ao limite máximo (maxScale = 5.0)
+      final Matrix4 clampedMax = SurveillanceZoomViewer.computeZoomMatrix(
+        currentMatrix: Matrix4.identity(),
+        targetScale: 12.0,
+        focalPoint: const Offset(400, 225),
+        viewportSize: viewport,
+        maxScale: 5.0,
+      );
+      expect(clampedMax.getMaxScaleOnAxis(), 5.0);
+    });
+
+    testWidgets('12. SurveillanceZoomViewer: Scroll no Desktop, Pinça no Mobile e Reset por Duplo Toque', (WidgetTester tester) async {
+      double reportedScale = 1.0;
+      int swipeLeftCount = 0;
+      int swipeRightCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 450,
+              child: SurveillanceZoomViewer(
+                onScaleChanged: (double s) => reportedScale = s,
+                onSwipeLeft: () => swipeLeftCount++,
+                onSwipeRight: () => swipeRightCount++,
+                child: Container(
+                  color: Colors.blueGrey,
+                  child: const Center(child: Text('Camera Feed')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Camera Feed'), findsOneWidget);
+      expect(reportedScale, 1.0);
+
+      // 1. Em 1.0x, swipe horizontal com 1 dedo dispara onSwipeLeft
+      await tester.drag(find.byType(SurveillanceZoomViewer), const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(swipeLeftCount, 1);
+
+      // 2. Scroll da rodinha do mouse para cima (dy < 0) no Desktop aplica Zoom In
+      final Offset center = tester.getCenter(find.byType(SurveillanceZoomViewer));
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(
+          position: center,
+          scrollDelta: const Offset(0, -120),
+        ),
+      );
+      await tester.pump();
+
+      expect(reportedScale, greaterThan(1.1));
+      // Badge OSD de zoom deve aparecer (ex: "1.2x")
+      expect(find.byIcon(Icons.zoom_in_rounded), findsOneWidget);
+
+      // 3. Quando ampliado (> 1.0x), arrastar com 1 dedo faz Pan na imagem e NÃO dispara troca de canal
+      await tester.drag(find.byType(SurveillanceZoomViewer), const Offset(-120, 0));
+      await tester.pump();
+      expect(swipeLeftCount, 1, reason: 'Swipe de canal não deve disparar durante o pan com zoom ativo');
+
+      // 4. Toque no badge de zoom reseta suavemente para 1.0x
+      await tester.tap(find.byIcon(Icons.zoom_in_rounded));
+      await tester.pumpAndSettle();
+      expect(reportedScale, closeTo(1.0, 0.02));
+      expect(find.byIcon(Icons.zoom_in_rounded), findsNothing);
     });
   });
 }

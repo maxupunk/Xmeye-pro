@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/xmeye_theme.dart';
 import '../../data/repositories/local_device_repository.dart';
+import '../widgets/surveillance_zoom_viewer.dart';
 
 /// Aba de Álbum Local replicando `LocalMediaFragment` (fotos capturadas das câmeras).
 class AlbumScreen extends StatefulWidget {
@@ -55,8 +56,9 @@ class AlbumScreenState extends State<AlbumScreen> {
         insetPadding: const EdgeInsets.all(20),
         child: Stack(
           children: <Widget>[
-            Center(
-              child: InteractiveViewer(
+            Positioned.fill(
+              child: SurveillanceZoomViewer(
+                badgeAlignment: Alignment.bottomCenter,
                 child: Image.file(file, fit: BoxFit.contain),
               ),
             ),

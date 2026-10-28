@@ -12,6 +12,7 @@ import '../../core/utils/result.dart';
 import '../../data/network/dvrip_client.dart';
 import '../../data/network/rtsp_url_builder.dart';
 import '../../domain/entities/device_entity.dart';
+import '../widgets/surveillance_zoom_viewer.dart';
 
 /// Níveis de zoom interativos da linha do tempo, inspirados no XMeye Pro (`PlayBackByTimeFragment`).
 enum TimelineZoomLevel {
@@ -412,10 +413,14 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
                     children: <Widget>[
                       Container(
                         color: Colors.black,
-                        child: Video(
-                          controller: _videoController,
-                          controls: NoVideoControls,
-                          fit: BoxFit.contain,
+                        child: SurveillanceZoomViewer(
+                          key: ValueKey<String>('playback_zoom_${currentChannel.index}'),
+                          badgeAlignment: Alignment.bottomCenter,
+                          child: Video(
+                            controller: _videoController,
+                            controls: NoVideoControls,
+                            fit: BoxFit.contain,
+                          ),
                         ),
                       ),
                       if (_isStartingStream)
@@ -426,97 +431,99 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
                         ),
 
                       // Top Bar OSD: Sincronização explícita do horário do evento (Wall-clock Time)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          Colors.black87,
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: XmeyeColors.recordRed,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${currentChannel.codeLabel}: ${currentChannel.name}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const Spacer(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                              color: Colors.white24,
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Text(
-                            '📅 ${dateFormatter.format(_currentEventTime)}  ⏰ ${timeFormatter.format(_currentEventTime)}',
-                            style: const TextStyle(
-                              color: Color(0xFF6FD26B),
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'monospace',
-                            ),
-                          ),
-                        ),
-                        if (_activeSegment != null) ...<Widget>[
-                          const SizedBox(width: 6),
-                          Container(
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        child: IgnorePointer(
+                          child: Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 3,
+                              horizontal: 10,
+                              vertical: 6,
                             ),
-                            decoration: BoxDecoration(
-                              color: _activeSegment!.isMotion
-                                  ? XmeyeColors.recordMotion
-                                  : (_activeSegment!.isAlarm
-                                      ? XmeyeColors.recordAlarm
-                                      : XmeyeColors.recordRegular),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              _activeSegment!.type.label.toUpperCase(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.bold,
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: <Color>[
+                                  Colors.black87,
+                                  Colors.transparent,
+                                ],
                               ),
                             ),
+                            child: Row(
+                              children: <Widget>[
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    color: XmeyeColors.recordRed,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${currentChannel.codeLabel}: ${currentChannel.name}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const Spacer(),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(
+                                      color: Colors.white24,
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '📅 ${dateFormatter.format(_currentEventTime)}  ⏰ ${timeFormatter.format(_currentEventTime)}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF6FD26B),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      fontFamily: 'monospace',
+                                    ),
+                                  ),
+                                ),
+                                if (_activeSegment != null) ...<Widget>[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _activeSegment!.isMotion
+                                          ? XmeyeColors.recordMotion
+                                          : (_activeSegment!.isAlarm
+                                              ? XmeyeColors.recordAlarm
+                                              : XmeyeColors.recordRegular),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      _activeSegment!.type.label.toUpperCase(),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+                        ),
+                      ),
 
                 // Bottom CCTV Controls Bar
                 Positioned(
