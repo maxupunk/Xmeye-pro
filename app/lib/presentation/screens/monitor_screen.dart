@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -67,6 +67,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
   bool _isMuted = true;
   bool _isFullscreen = false;
   bool _showPtzPanel = false;
+  bool _showOverlayControls = true;
+  bool _showPtzOverlay = false;
+  Timer? _overlayTimer;
+  double _swipeDragAccumulator = 0.0;
   int _ptzStepSpeed = 4;
   int _presetNumber = 1;
   Timer? _ptzWatchdogTimer;
@@ -82,6 +86,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   @override
   void initState() {
     super.initState();
+    _resetOverlayTimer();
     _device = widget.device;
     _selectedChannel = widget.initialChannelIndex.clamp(
       0,
@@ -736,6 +741,11 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   @override
   void dispose() {
+    _overlayTimer?.cancel();
+    if (Platform.isAndroid || Platform.isIOS) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+    }
     _ptzWatchdogTimer?.cancel();
     _ptzPulseStopTimer?.cancel();
     _executePtzStop();
@@ -757,6 +767,20 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final Orientation orientation = MediaQuery.of(context).orientation;
+    final bool isMobile = Platform.isAndroid || Platform.isIOS;
+    final bool isLandscapeMobile =
+        isMobile && orientation == Orientation.landscape;
+    final bool isImmersive = _isFullscreen || isLandscapeMobile;
+
+    if (isMobile) {
+      if (isImmersive) {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      } else {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      }
+    }
+
     final List<ChannelEntity> channels = _device.effectiveChannels;
     final ChannelEntity activeChannel =
         _selectedChannel < channels.length
@@ -772,8 +796,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
 
     return Scaffold(
       backgroundColor:
-          _isFullscreen ? Colors.black : XmeyeColors.background,
-      appBar: _isFullscreen
+          isImmersive ? Colors.black : XmeyeColors.background,
+      appBar: isImmersive
           ? null
           : AppBar(
               title: Text(
@@ -865,37 +889,19 @@ class _MonitorScreenState extends State<MonitorScreen> {
                 IconButton(
                   tooltip: 'Tela Cheia',
                   icon: const Icon(Icons.fullscreen),
-                  onPressed: () =>
-                      setState(() => _isFullscreen = !_isFullscreen),
+                  onPressed: _toggleFullscreenMode,
                 ),
               ],
             ),
       body: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
-          if (_isFullscreen) {
-            return Stack(
-              children: <Widget>[
-                Container(
-                  color: Colors.black,
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: _buildVideoGrid(channels),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: FloatingActionButton.small(
-                    backgroundColor: Colors.black54,
-                    foregroundColor: Colors.white,
-                    onPressed: () =>
-                        setState(() => _isFullscreen = false),
-                    child: const Icon(Icons.fullscreen_exit),
-                  ),
-                ),
-              ],
+          if (isImmersive) {
+            return _buildImmersiveLandscapeView(
+              channels: channels,
+              activeChannel: activeChannel,
+              activeQuality: activeQuality,
+              totalPages: totalPages,
+              isLandscapeMobile: isLandscapeMobile,
             );
           }
 
@@ -1281,8 +1287,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
           ? () {
               setState(() => _selectedChannel = channelIdx);
               _applyAudioFocus();
+              _toggleOverlayControls();
             }
-          : null,
+          : _toggleOverlayControls,
       onDoubleTap: isValidChannel ? () => _onCellDoubleTap(channelIdx) : null,
       child: Container(
         decoration: BoxDecoration(
@@ -1533,7 +1540,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
       _MonitorFuncItem(
         icon: Icons.fullscreen_outlined,
         title: 'Tela Cheia',
-        onTap: () => setState(() => _isFullscreen = true),
+        onTap: _toggleFullscreenMode,
       ),
     ];
 
@@ -2189,6 +2196,565 @@ class _MonitorScreenState extends State<MonitorScreen> {
             fontSize: 12,
             fontWeight: FontWeight.w600,
             color: XmeyeColors.primary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _toggleFullscreenMode() {
+    final bool next = !_isFullscreen;
+    final bool isMobile = Platform.isAndroid || Platform.isIOS;
+    if (isMobile && next) {
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      Future<void>.delayed(const Duration(milliseconds: 600), () {
+        SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+      });
+    } else if (isMobile && !next) {
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+      Future<void>.delayed(const Duration(milliseconds: 600), () {
+        SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+      });
+    }
+    setState(() {
+      _isFullscreen = next;
+      if (!_isFullscreen) {
+        _showPtzOverlay = false;
+      }
+    });
+  }
+
+  void _exitImmersiveMode() {
+    final bool isMobile = Platform.isAndroid || Platform.isIOS;
+    if (isMobile) {
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+      Future<void>.delayed(const Duration(milliseconds: 600), () {
+        SystemChrome.setPreferredOrientations(<DeviceOrientation>[]);
+      });
+    }
+    setState(() {
+      _isFullscreen = false;
+      _showPtzOverlay = false;
+    });
+  }
+
+  void _toggleOverlayControls() {
+    setState(() {
+      _showOverlayControls = !_showOverlayControls;
+    });
+    if (_showOverlayControls) {
+      _resetOverlayTimer();
+    } else {
+      _overlayTimer?.cancel();
+    }
+  }
+
+  void _resetOverlayTimer() {
+    _overlayTimer?.cancel();
+    _overlayTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _showOverlayControls && !_showPtzOverlay) {
+        setState(() {
+          _showOverlayControls = false;
+        });
+      }
+    });
+  }
+
+  void _nextPageOrChannel() {
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    if (channels.isEmpty) {
+      return;
+    }
+    if (_gridCount == 1) {
+      _stepChannel(1);
+    } else {
+      final List<List<int>> pages = _computePages();
+      if (pages.isEmpty) {
+        return;
+      }
+      final int totalPages = pages.length;
+      setState(() {
+        _currentPage = (_currentPage + 1) % totalPages;
+      });
+      _syncVisiblePlayers();
+    }
+  }
+
+  void _prevPageOrChannel() {
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    if (channels.isEmpty) {
+      return;
+    }
+    if (_gridCount == 1) {
+      _stepChannel(-1);
+    } else {
+      final List<List<int>> pages = _computePages();
+      if (pages.isEmpty) {
+        return;
+      }
+      final int totalPages = pages.length;
+      setState(() {
+        _currentPage = (_currentPage - 1 + totalPages) % totalPages;
+      });
+      _syncVisiblePlayers();
+    }
+  }
+
+  Widget _buildImmersiveLandscapeView({
+    required List<ChannelEntity> channels,
+    required ChannelEntity activeChannel,
+    required StreamQuality activeQuality,
+    required int totalPages,
+    required bool isLandscapeMobile,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _toggleOverlayControls,
+      onHorizontalDragStart: (_) {
+        _swipeDragAccumulator = 0.0;
+      },
+      onHorizontalDragUpdate: (DragUpdateDetails details) {
+        _swipeDragAccumulator += details.delta.dx;
+      },
+      onHorizontalDragEnd: (DragEndDetails details) {
+        final double vx = details.primaryVelocity ?? 0;
+        if (vx < -220 || _swipeDragAccumulator < -45) {
+          _nextPageOrChannel();
+        } else if (vx > 220 || _swipeDragAccumulator > 45) {
+          _prevPageOrChannel();
+        }
+        _swipeDragAccumulator = 0.0;
+      },
+      child: Container(
+        color: Colors.black,
+        width: double.infinity,
+        height: double.infinity,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            // 1. Proporção 16:9 estrita de vigilância com BoxFit.contain
+            Center(
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: _buildVideoGrid(channels),
+              ),
+            ),
+
+            // 2. Overlays de controle com show/hide no toque
+            if (_showOverlayControls) ...<Widget>[
+              // Top-Left: Botão Voltar (Sair de Tela Cheia / Voltar ao Modo Retrato)
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 12,
+                left: MediaQuery.of(context).padding.left + 16,
+                child: _buildOverlayCircleButton(
+                  icon: Icons.arrow_back_ios_new_rounded,
+                  tooltip: isLandscapeMobile
+                      ? 'Voltar ao Modo Retrato'
+                      : 'Sair de Tela Cheia',
+                  onTap: _exitImmersiveMode,
+                ),
+              ),
+
+              // Top-Right: Informações OSD e Bitrate
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 12,
+                right: MediaQuery.of(context).padding.right + 16,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white24, width: 0.8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.fiber_manual_record,
+                        color: XmeyeColors.onlineGreen,
+                        size: 9,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _gridCount == 1
+                            ? 'CH-${activeChannel.displayNumber} • ${_currentKbps.toStringAsFixed(1)} KB/s'
+                            : 'Pág ${_currentPage + 1}/$totalPages • $_gridCount Telas',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Bottom-Left: Identificação da Câmera (Fiel ao XMeye Pro Oficial)
+              Positioned(
+                bottom: MediaQuery.of(context).padding.bottom + 16,
+                left: MediaQuery.of(context).padding.left + 20,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white24, width: 0.8),
+                  ),
+                  child: Text(
+                    _gridCount == 1
+                        ? (activeChannel.name.isNotEmpty
+                            ? activeChannel.name
+                            : activeChannel.codeLabel)
+                        : 'Mosaico $_gridCount Telas (${activeChannel.name})',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      shadows: <Shadow>[
+                        Shadow(color: Colors.black87, blurRadius: 4),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              // Right-Side: Coluna Vertical Flutuante de Ações
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: MediaQuery.of(context).padding.right + 16,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      // Alternar HD / SD
+                      _buildFloatingActionButton(
+                        tooltip: 'Alternar HD / SD',
+                        onTap: _toggleSelectedQuality,
+                        child: Text(
+                          activeQuality.label,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+
+                      // Snapshot
+                      _buildFloatingActionButton(
+                        tooltip: 'Capturar Foto',
+                        onTap: _captureSnapshot,
+                        child: const Icon(
+                          Icons.camera_alt_outlined,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                      ),
+
+                      // Áudio
+                      _buildFloatingActionButton(
+                        tooltip: _isMuted ? 'Ativar Áudio' : 'Desativar Áudio',
+                        isActive: !_isMuted,
+                        onTap: () {
+                          setState(() => _isMuted = !_isMuted);
+                          _applyAudioFocus();
+                        },
+                        child: Icon(
+                          _isMuted
+                              ? Icons.volume_off_outlined
+                              : Icons.volume_up_outlined,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                      ),
+
+                      // Toggle Joystick PTZ
+                      _buildFloatingActionButton(
+                        tooltip: 'Controle PTZ',
+                        isActive: _showPtzOverlay,
+                        onTap: () {
+                          setState(() => _showPtzOverlay = !_showPtzOverlay);
+                          _resetOverlayTimer();
+                        },
+                        child: const Icon(
+                          Icons.control_camera_rounded,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                      ),
+
+                      // Mosaico 1/4 telas
+                      _buildFloatingActionButton(
+                        tooltip: _gridCount == 1 ? 'Mosaico 4 Telas' : '1 Tela',
+                        onTap: () {
+                          setState(() {
+                            if (_gridCount == 1) {
+                              _previousGridCountBeforeSingle = _gridCount;
+                              _gridCount = 4;
+                              _currentPage = _pageIndexForChannel(_selectedChannel);
+                            } else {
+                              _previousGridCountBeforeSingle = _gridCount;
+                              _gridCount = 1;
+                              _currentPage = _selectedChannel;
+                            }
+                          });
+                          _syncVisiblePlayers();
+                        },
+                        child: Icon(
+                          _gridCount == 1
+                              ? Icons.grid_view_rounded
+                              : Icons.crop_square_rounded,
+                          color: Colors.white,
+                          size: 22,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+
+            // Left-Side: Joystick PTZ Flutuante
+            if (_showPtzOverlay)
+              Positioned(
+                left: MediaQuery.of(context).padding.left + 24,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: _buildFloatingPtzJoystick(),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingPtzJoystick() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 144,
+          height: 144,
+          decoration: BoxDecoration(
+            color: Colors.black54,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white30, width: 1.5),
+            boxShadow: const <BoxShadow>[
+              BoxShadow(color: Colors.black45, blurRadius: 10),
+            ],
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: <Widget>[
+              // Anel guia interno
+              Container(
+                width: 110,
+                height: 110,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white12, width: 1),
+                ),
+              ),
+
+              // Cima
+              Positioned(
+                top: 4,
+                child: _buildJoystickArrow(
+                  icon: Icons.arrow_drop_up_rounded,
+                  command: PtzCommand.directionUp,
+                ),
+              ),
+
+              // Baixo
+              Positioned(
+                bottom: 4,
+                child: _buildJoystickArrow(
+                  icon: Icons.arrow_drop_down_rounded,
+                  command: PtzCommand.directionDown,
+                ),
+              ),
+
+              // Esquerda
+              Positioned(
+                left: 4,
+                child: _buildJoystickArrow(
+                  icon: Icons.arrow_left_rounded,
+                  command: PtzCommand.directionLeft,
+                ),
+              ),
+
+              // Direita
+              Positioned(
+                right: 4,
+                child: _buildJoystickArrow(
+                  icon: Icons.arrow_right_rounded,
+                  command: PtzCommand.directionRight,
+                ),
+              ),
+
+              // Manopla central com efeito visual moderno
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: XmeyeColors.primary,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                  boxShadow: const <BoxShadow>[
+                    BoxShadow(color: Colors.black38, blurRadius: 4),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.pan_tool_alt_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) => _startPtzCommand(PtzCommand.zoomWide),
+              onTapUp: (_) => _stopPtzCommand(),
+              onTapCancel: () => _stopPtzCommand(),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white24, width: 0.8),
+                ),
+                child: const Text(
+                  'Zoom -',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) => _startPtzCommand(PtzCommand.zoomTile),
+              onTapUp: (_) => _stopPtzCommand(),
+              onTapCancel: () => _stopPtzCommand(),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white24, width: 0.8),
+                ),
+                child: const Text(
+                  'Zoom +',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildJoystickArrow({
+    required IconData icon,
+    required PtzCommand command,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => _startPtzCommand(command),
+      onTapUp: (_) => _stopPtzCommand(),
+      onTapCancel: () => _stopPtzCommand(),
+      child: Container(
+        width: 44,
+        height: 44,
+        alignment: Alignment.center,
+        child: Icon(icon, color: Colors.white, size: 36),
+      ),
+    );
+  }
+
+  Widget _buildFloatingActionButton({
+    required Widget child,
+    required VoidCallback onTap,
+    String? tooltip,
+    bool isActive = false,
+  }) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 5),
+      child: Tooltip(
+        message: tooltip ?? '',
+        child: Material(
+          color: isActive ? XmeyeColors.primary : Colors.black45,
+          shape: CircleBorder(
+            side: BorderSide(
+              color: isActive ? Colors.white : Colors.white38,
+              width: 1.2,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              _resetOverlayTimer();
+              onTap();
+            },
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverlayCircleButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    String? tooltip,
+  }) {
+    return Tooltip(
+      message: tooltip ?? '',
+      child: Material(
+        color: Colors.black45,
+        shape: const CircleBorder(
+          side: BorderSide(color: Colors.white30, width: 1.0),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Center(
+              child: Icon(icon, color: Colors.white, size: 20),
+            ),
           ),
         ),
       ),

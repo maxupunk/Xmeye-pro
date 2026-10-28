@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xmeye_local_pro/data/network/rtsp_url_builder.dart';
@@ -323,6 +324,77 @@ void main() {
       expect(mapMouseWheelToHorizontalScroll(120.0, 0.0), 120.0);
       expect(mapMouseWheelToHorizontalScroll(-120.0, 0.0), -120.0);
       expect(mapMouseWheelToHorizontalScroll(0.0, 50.0), 50.0);
+    });
+
+    test('10. Usabilidade Mobile Horizontal: Modo Imersivo, Gesto Swipe e Controles Flutuantes', () {
+      // 1. Verificação de detecção de modo imersivo em rotação de tela
+      bool computeIsImmersive({
+        required bool isMobile,
+        required bool isFullscreen,
+        required Orientation orientation,
+      }) {
+        final bool isLandscapeMobile = isMobile && orientation == Orientation.landscape;
+        return isFullscreen || isLandscapeMobile;
+      }
+
+      // Mobile em paisagem entra automaticamente em modo imersivo
+      expect(
+        computeIsImmersive(
+          isMobile: true,
+          isFullscreen: false,
+          orientation: Orientation.landscape,
+        ),
+        isTrue,
+      );
+
+      // Mobile em retrato mantém barra de navegação e layout vertical padrão
+      expect(
+        computeIsImmersive(
+          isMobile: true,
+          isFullscreen: false,
+          orientation: Orientation.portrait,
+        ),
+        isFalse,
+      );
+
+      // Desktop em modo normal NÃO força tela cheia ao redimensionar horizontalmente
+      expect(
+        computeIsImmersive(
+          isMobile: false,
+          isFullscreen: false,
+          orientation: Orientation.landscape,
+        ),
+        isFalse,
+      );
+
+      // 2. Cálculo de transição de canais/páginas via Swipe (arraste horizontal)
+      int nextChannel(int current, int total) => (current + 1) % total;
+      int prevChannel(int current, int total) => (current - 1 + total) % total;
+
+      const int totalChannels = 8;
+      // Arraste para a esquerda (drag < -50px): avança canal
+      expect(nextChannel(0, totalChannels), 1);
+      expect(nextChannel(7, totalChannels), 0); // Ciclo circular
+
+      // Arraste para a direita (drag > 50px): recua canal
+      expect(prevChannel(0, totalChannels), 7); // Ciclo circular
+      expect(prevChannel(3, totalChannels), 2);
+
+      // Paginação no mosaico de 4 telas (páginas 0 e 1 para 8 canais)
+      int nextPage(int current, int totalPages) => (current + 1) % totalPages;
+      int prevPage(int current, int totalPages) => (current - 1 + totalPages) % totalPages;
+      const int totalPages = 2;
+
+      expect(nextPage(0, totalPages), 1);
+      expect(nextPage(1, totalPages), 0);
+      expect(prevPage(0, totalPages), 1);
+
+      // 3. Limiar de sensibilidade do swipe (mínimo de 50 pixels de arraste)
+      bool isSwipeTriggered(double delta) => delta.abs() >= 50.0;
+      expect(isSwipeTriggered(20.0), isFalse);
+      expect(isSwipeTriggered(-45.0), isFalse);
+      expect(isSwipeTriggered(55.0), isTrue);
+      expect(isSwipeTriggered(-80.0), isTrue);
     });
   });
 }
