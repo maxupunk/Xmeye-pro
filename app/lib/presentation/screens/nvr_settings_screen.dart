@@ -555,25 +555,20 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   ),
                 ),
                 const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Formato Padrão de Vídeo'),
-                  subtitle: const Text('NTSC (30 FPS Brasil/EUA) ou PAL (25 FPS Europa)'),
-                  trailing: DropdownButton<String>(
-                    value: gen.videoFormat,
-                    underline: const SizedBox.shrink(),
-                    items: const <DropdownMenuItem<String>>[
-                      DropdownMenuItem<String>(value: 'NTSC', child: Text('NTSC (30 FPS)')),
-                      DropdownMenuItem<String>(value: 'PAL', child: Text('PAL (25 FPS)')),
-                    ],
-                    onChanged: (String? val) {
-                      if (val != null) {
-                        setState(() {
-                          _generalConfig = gen.copyWith(videoFormat: val);
-                        });
-                      }
-                    },
-                  ),
+                _buildDropdownRow<String>(
+                  label: 'Formato Padrão de Vídeo',
+                  value: gen.videoFormat,
+                  items: const <String>['NTSC', 'PAL'],
+                  itemLabels: (String v) => switch (v) {
+                    'NTSC' => 'NTSC (30 FPS Brasil)',
+                    'PAL' => 'PAL (25 FPS Europa)',
+                    _ => v,
+                  },
+                  onChanged: (String val) {
+                    setState(() {
+                      _generalConfig = gen.copyWith(videoFormat: val);
+                    });
+                  },
                 ),
                 const SizedBox(height: 16),
                 SizedBox(

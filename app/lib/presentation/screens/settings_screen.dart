@@ -275,31 +275,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: const <Widget>[
-                Icon(Icons.person_pin, color: XmeyeColors.primary, size: 22),
-                SizedBox(width: 8),
-                Text(
-                  'Sobre o Criador e o Projeto',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: XmeyeColors.textPrimary,
-                  ),
-                ),
-              ],
+            _buildCardHeader(
+              Icons.person_pin_rounded,
+              'Sobre o Criador e o Projeto',
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),
             const SizedBox(height: 10),
             _buildInfoRow(
-              icon: Icons.code,
+              icon: Icons.code_rounded,
               label: 'Desenvolvedor:',
               value: 'Maxuel Aguiar',
             ),
             const SizedBox(height: 8),
             _buildInfoRow(
-              icon: Icons.business,
+              icon: Icons.business_rounded,
               label: 'Organização:',
               value: 'Master Sistemas',
             ),
@@ -344,19 +334,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: const <Widget>[
-                Icon(Icons.dns_rounded, color: XmeyeColors.primary, size: 22),
-                SizedBox(width: 8),
-                Text(
-                  'Configurações Remotas do NVR (Hardware)',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: XmeyeColors.textPrimary,
-                  ),
-                ),
-              ],
+            _buildCardHeader(
+              Icons.dns_rounded,
+              'Configurações Remotas do NVR (Hardware)',
             ),
             const SizedBox(height: 8),
             const Text(
@@ -376,23 +356,85 @@ class _SettingsScreenState extends State<SettingsScreen> {
               )
             else
               ..._devices.map((DeviceEntity dev) {
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.dvr, color: XmeyeColors.primary),
-                  title: Text(
-                    dev.name,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                return Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: XmeyeColors.background,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.grey.shade300, width: 0.8),
                   ),
-                  subtitle: Text(
-                    '${dev.host}:${dev.tcpPort} • ${dev.channelCount} canais • ${dev.deviceType}',
-                  ),
-                  trailing: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    ),
-                    onPressed: () => _openNvrSettings(dev),
-                    icon: const Icon(Icons.tune, size: 18),
-                    label: const Text('Configurar NVR'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: XmeyeColors.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(
+                              Icons.dvr_rounded,
+                              color: XmeyeColors.primary,
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  dev.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    color: XmeyeColors.textPrimary,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${dev.host}:${dev.tcpPort}  •  ${dev.channelCount} canais  •  ${dev.deviceType}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: XmeyeColors.textSecondary,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: XmeyeColors.primary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          onPressed: () => _openNvrSettings(dev),
+                          icon: const Icon(Icons.tune_rounded, size: 18),
+                          label: const Text(
+                            'Configurar Hardware do NVR',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 );
               }),
@@ -409,141 +451,106 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: const <Widget>[
-                Icon(Icons.grid_view_rounded, color: XmeyeColors.primary, size: 22),
-                SizedBox(width: 8),
-                Text(
-                  'Preferências de Monitoramento ao Vivo',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: XmeyeColors.textPrimary,
-                  ),
-                ),
-              ],
+            _buildCardHeader(
+              Icons.grid_view_rounded,
+              'Preferências de Monitoramento ao Vivo',
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
 
-            // Mosaico Padrão
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.apps, color: XmeyeColors.textSecondary),
-              title: const Text('Mosaico Padrão Inicial'),
-              subtitle: const Text('Quantidade de telas na abertura do monitor'),
-              trailing: DropdownButton<int>(
-                value: _settings.defaultGridCount,
-                underline: const SizedBox.shrink(),
-                items: const <DropdownMenuItem<int>>[
-                  DropdownMenuItem<int>(value: 1, child: Text('1 Tela')),
-                  DropdownMenuItem<int>(value: 4, child: Text('4 Telas (Recomendado)')),
-                  DropdownMenuItem<int>(value: 9, child: Text('9 Telas')),
-                  DropdownMenuItem<int>(value: 16, child: Text('16 Telas')),
-                ],
-                onChanged: (int? val) {
-                  if (val != null) {
-                    _updateSettings(_settings.copyWith(defaultGridCount: val));
-                  }
-                },
-              ),
+            _buildSettingDropdownItem<int>(
+              icon: Icons.apps_rounded,
+              title: 'Mosaico Padrão Inicial',
+              subtitle: 'Quantidade de telas na abertura do monitor',
+              value: _settings.defaultGridCount,
+              items: const <DropdownMenuItem<int>>[
+                DropdownMenuItem<int>(value: 1, child: Text('1 Tela')),
+                DropdownMenuItem<int>(value: 4, child: Text('4 Telas (Recomendado)')),
+                DropdownMenuItem<int>(value: 9, child: Text('9 Telas')),
+                DropdownMenuItem<int>(value: 16, child: Text('16 Telas')),
+              ],
+              onChanged: (int? val) {
+                if (val != null) {
+                  _updateSettings(_settings.copyWith(defaultGridCount: val));
+                }
+              },
             ),
             const Divider(height: 1),
 
-            // Qualidade no Mosaico
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.speed, color: XmeyeColors.textSecondary),
-              title: const Text('Qualidade no Mosaico'),
-              subtitle: const Text('SD economiza banda e garante 15-25 FPS fluído'),
-              trailing: DropdownButton<StreamQuality>(
-                value: _settings.gridStreamQuality,
-                underline: const SizedBox.shrink(),
-                items: const <DropdownMenuItem<StreamQuality>>[
-                  DropdownMenuItem<StreamQuality>(
-                    value: StreamQuality.sdExtra,
-                    child: Text('SD (Extra Stream)'),
-                  ),
-                  DropdownMenuItem<StreamQuality>(
-                    value: StreamQuality.hdMain,
-                    child: Text('HD (Main Stream)'),
-                  ),
-                ],
-                onChanged: (StreamQuality? val) {
-                  if (val != null) {
-                    _updateSettings(_settings.copyWith(gridStreamQuality: val));
-                  }
-                },
-              ),
+            _buildSettingDropdownItem<StreamQuality>(
+              icon: Icons.speed_rounded,
+              title: 'Qualidade no Mosaico',
+              subtitle: 'SD economiza banda e garante 15-25 FPS fluído',
+              value: _settings.gridStreamQuality,
+              items: const <DropdownMenuItem<StreamQuality>>[
+                DropdownMenuItem<StreamQuality>(
+                  value: StreamQuality.sdExtra,
+                  child: Text('SD (Extra Stream / Baixa Banda)'),
+                ),
+                DropdownMenuItem<StreamQuality>(
+                  value: StreamQuality.hdMain,
+                  child: Text('HD (Main Stream / Alta Resolução)'),
+                ),
+              ],
+              onChanged: (StreamQuality? val) {
+                if (val != null) {
+                  _updateSettings(_settings.copyWith(gridStreamQuality: val));
+                }
+              },
             ),
             const Divider(height: 1),
 
-            // Qualidade em Tela Individual
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.hd_outlined, color: XmeyeColors.textSecondary),
-              title: const Text('Qualidade em Tela Única'),
-              subtitle: const Text('Resolução aplicada ao focar uma única câmera'),
-              trailing: DropdownButton<StreamQuality>(
-                value: _settings.singleStreamQuality,
-                underline: const SizedBox.shrink(),
-                items: const <DropdownMenuItem<StreamQuality>>[
-                  DropdownMenuItem<StreamQuality>(
-                    value: StreamQuality.hdMain,
-                    child: Text('HD (Alta Resolução)'),
-                  ),
-                  DropdownMenuItem<StreamQuality>(
-                    value: StreamQuality.sdExtra,
-                    child: Text('SD (Baixo Tráfego)'),
-                  ),
-                ],
-                onChanged: (StreamQuality? val) {
-                  if (val != null) {
-                    _updateSettings(
-                      _settings.copyWith(singleStreamQuality: val),
-                    );
-                  }
-                },
-              ),
-            ),
-            const Divider(height: 1),
-
-            // Modo Câmera Dupla (Dual Lens)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.splitscreen_rounded, color: XmeyeColors.textSecondary),
-              title: const Text('Câmeras de Lente Dupla'),
-              subtitle: const Text('Disposição visual de sensores empilhados'),
-              trailing: DropdownButton<DualLensMode>(
-                value: _settings.dualLensMode,
-                underline: const SizedBox.shrink(),
-                items: DualLensMode.values.map((DualLensMode m) {
-                  return DropdownMenuItem<DualLensMode>(
-                    value: m,
-                    child: Text(m.label),
+            _buildSettingDropdownItem<StreamQuality>(
+              icon: Icons.hd_outlined,
+              title: 'Qualidade em Tela Única',
+              subtitle: 'Resolução aplicada ao focar uma única câmera',
+              value: _settings.singleStreamQuality,
+              items: const <DropdownMenuItem<StreamQuality>>[
+                DropdownMenuItem<StreamQuality>(
+                  value: StreamQuality.hdMain,
+                  child: Text('HD (Alta Resolução)'),
+                ),
+                DropdownMenuItem<StreamQuality>(
+                  value: StreamQuality.sdExtra,
+                  child: Text('SD (Baixo Tráfego)'),
+                ),
+              ],
+              onChanged: (StreamQuality? val) {
+                if (val != null) {
+                  _updateSettings(
+                    _settings.copyWith(singleStreamQuality: val),
                   );
-                }).toList(),
-                onChanged: (DualLensMode? val) {
-                  if (val != null) {
-                    _updateSettings(_settings.copyWith(dualLensMode: val));
-                  }
-                },
-              ),
+                }
+              },
             ),
             const Divider(height: 1),
 
-            // Áudio Automático ao Selecionar Canal
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              secondary: Icon(
-                _settings.autoAudioOnSelect ? Icons.volume_up : Icons.volume_off,
-                color: XmeyeColors.textSecondary,
-              ),
-              title: const Text('Áudio Automático'),
-              subtitle: const Text(
-                'Ativar microfone da câmera ao selecionar canal no monitor',
-              ),
+            _buildSettingDropdownItem<DualLensMode>(
+              icon: Icons.splitscreen_rounded,
+              title: 'Câmeras de Lente Dupla',
+              subtitle: 'Disposição visual de sensores ópticos empilhados',
+              value: _settings.dualLensMode,
+              items: DualLensMode.values.map((DualLensMode m) {
+                return DropdownMenuItem<DualLensMode>(
+                  value: m,
+                  child: Text(m.label),
+                );
+              }).toList(),
+              onChanged: (DualLensMode? val) {
+                if (val != null) {
+                  _updateSettings(_settings.copyWith(dualLensMode: val));
+                }
+              },
+            ),
+            const Divider(height: 1),
+
+            _buildSettingSwitchItem(
+              icon: _settings.autoAudioOnSelect
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_rounded,
+              title: 'Áudio Automático',
+              subtitle: 'Ativar microfone da câmera ao selecionar canal no monitor',
               value: _settings.autoAudioOnSelect,
               onChanged: (bool val) {
                 _updateSettings(_settings.copyWith(autoAudioOnSelect: val));
@@ -562,90 +569,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: const <Widget>[
-                Icon(Icons.router_outlined, color: XmeyeColors.primary, size: 22),
-                SizedBox(width: 8),
-                Text(
-                  'Comunicação & Protocolo DVRIP (Porta 34567)',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: XmeyeColors.textPrimary,
-                  ),
-                ),
-              ],
+            _buildCardHeader(
+              Icons.router_outlined,
+              'Comunicação & Protocolo DVRIP (Porta 34567)',
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
 
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.timer_outlined, color: XmeyeColors.textSecondary),
-              title: const Text('Timeout de Conexão TCP'),
-              subtitle: const Text('Tempo limite para resposta do NVR/IPC'),
-              trailing: DropdownButton<int>(
-                value: _settings.dvripTimeoutSeconds,
-                underline: const SizedBox.shrink(),
-                items: const <DropdownMenuItem<int>>[
-                  DropdownMenuItem<int>(value: 3, child: Text('3 Segundos')),
-                  DropdownMenuItem<int>(value: 5, child: Text('5 Segundos (Padrão)')),
-                  DropdownMenuItem<int>(value: 8, child: Text('8 Segundos')),
-                  DropdownMenuItem<int>(value: 12, child: Text('12 Segundos')),
-                ],
-                onChanged: (int? val) {
-                  if (val != null) {
-                    _updateSettings(_settings.copyWith(dvripTimeoutSeconds: val));
-                  }
-                },
-              ),
+            _buildSettingDropdownItem<int>(
+              icon: Icons.timer_outlined,
+              title: 'Timeout de Conexão TCP',
+              subtitle: 'Tempo limite para resposta do NVR/IPC',
+              value: _settings.dvripTimeoutSeconds,
+              items: const <DropdownMenuItem<int>>[
+                DropdownMenuItem<int>(value: 3, child: Text('3 Segundos (Redes Rápidas)')),
+                DropdownMenuItem<int>(value: 5, child: Text('5 Segundos (Padrão Recomendado)')),
+                DropdownMenuItem<int>(value: 8, child: Text('8 Segundos (Redes Instáveis)')),
+                DropdownMenuItem<int>(value: 12, child: Text('12 Segundos (Longo)')),
+              ],
+              onChanged: (int? val) {
+                if (val != null) {
+                  _updateSettings(_settings.copyWith(dvripTimeoutSeconds: val));
+                }
+              },
             ),
             const Divider(height: 1),
 
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.favorite_border, color: XmeyeColors.textSecondary),
-              title: const Text('Frequência de Heartbeat / KeepAlive'),
-              subtitle: const Text('Mensagem de manutenção de sessão viva no NVR'),
-              trailing: DropdownButton<int>(
-                value: _settings.keepAliveSeconds,
-                underline: const SizedBox.shrink(),
-                items: const <DropdownMenuItem<int>>[
-                  DropdownMenuItem<int>(value: 8, child: Text('A cada 8s')),
-                  DropdownMenuItem<int>(value: 12, child: Text('A cada 12s (Padrão)')),
-                  DropdownMenuItem<int>(value: 15, child: Text('A cada 15s')),
-                  DropdownMenuItem<int>(value: 20, child: Text('A cada 20s')),
-                ],
-                onChanged: (int? val) {
-                  if (val != null) {
-                    _updateSettings(_settings.copyWith(keepAliveSeconds: val));
-                  }
-                },
-              ),
+            _buildSettingDropdownItem<int>(
+              icon: Icons.favorite_border_rounded,
+              title: 'Frequência de Heartbeat / KeepAlive',
+              subtitle: 'Mensagem de manutenção de sessão viva no NVR',
+              value: _settings.keepAliveSeconds,
+              items: const <DropdownMenuItem<int>>[
+                DropdownMenuItem<int>(value: 8, child: Text('A cada 8 segundos')),
+                DropdownMenuItem<int>(value: 12, child: Text('A cada 12 segundos (Padrão)')),
+                DropdownMenuItem<int>(value: 15, child: Text('A cada 15 segundos')),
+                DropdownMenuItem<int>(value: 20, child: Text('A cada 20 segundos')),
+              ],
+              onChanged: (int? val) {
+                if (val != null) {
+                  _updateSettings(_settings.copyWith(keepAliveSeconds: val));
+                }
+              },
             ),
             const Divider(height: 1),
 
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.radar, color: XmeyeColors.textSecondary),
-              title: const Text('Janela de Busca LAN (UDP 34569)'),
-              subtitle: const Text('Tempo de escuta por respostas de broadcast'),
-              trailing: DropdownButton<int>(
-                value: _settings.lanDiscoveryTimeoutMs,
-                underline: const SizedBox.shrink(),
-                items: const <DropdownMenuItem<int>>[
-                  DropdownMenuItem<int>(value: 1500, child: Text('1.5s (Rápido)')),
-                  DropdownMenuItem<int>(value: 2200, child: Text('2.2s (Padrão)')),
-                  DropdownMenuItem<int>(value: 3500, child: Text('3.5s (Amplo)')),
-                  DropdownMenuItem<int>(value: 5000, child: Text('5.0s (Profundo)')),
-                ],
-                onChanged: (int? val) {
-                  if (val != null) {
-                    _updateSettings(_settings.copyWith(lanDiscoveryTimeoutMs: val));
-                  }
-                },
-              ),
+            _buildSettingDropdownItem<int>(
+              icon: Icons.radar_rounded,
+              title: 'Janela de Busca LAN (UDP 34569)',
+              subtitle: 'Tempo de escuta por respostas de broadcast',
+              value: _settings.lanDiscoveryTimeoutMs,
+              items: const <DropdownMenuItem<int>>[
+                DropdownMenuItem<int>(value: 1500, child: Text('1.5s (Rápido)')),
+                DropdownMenuItem<int>(value: 2200, child: Text('2.2s (Padrão Recomendado)')),
+                DropdownMenuItem<int>(value: 3500, child: Text('3.5s (Amplo)')),
+                DropdownMenuItem<int>(value: 5000, child: Text('5.0s (Profundo)')),
+              ],
+              onChanged: (int? val) {
+                if (val != null) {
+                  _updateSettings(_settings.copyWith(lanDiscoveryTimeoutMs: val));
+                }
+              },
             ),
           ],
         ),
@@ -660,64 +645,92 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: const <Widget>[
-                Icon(Icons.photo_library_outlined, color: XmeyeColors.primary, size: 22),
-                SizedBox(width: 8),
-                Text(
-                  'Armazenamento Local & Álbum de Capturas',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: XmeyeColors.textPrimary,
-                  ),
-                ),
-              ],
+            _buildCardHeader(
+              Icons.photo_library_outlined,
+              'Armazenamento Local & Álbum de Capturas',
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),
             const SizedBox(height: 10),
 
             _buildInfoRow(
-              icon: Icons.folder_open,
+              icon: Icons.folder_open_rounded,
               label: 'Pasta das Fotos:',
               value: _snapshotsPath,
             ),
             const SizedBox(height: 8),
             _buildInfoRow(
-              icon: Icons.image,
+              icon: Icons.image_outlined,
               label: 'Fotos Salvas:',
               value: '$_snapshotCount capturas armazenadas',
             ),
             const SizedBox(height: 14),
 
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _openSnapshotsFolder,
-                    icon: Icon(
-                      Platform.isWindows ? Icons.folder_open : Icons.copy,
-                      size: 18,
+            LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) {
+                final bool isNarrow = constraints.maxWidth < 360;
+                if (isNarrow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      OutlinedButton.icon(
+                        onPressed: _openSnapshotsFolder,
+                        icon: Icon(
+                          Platform.isWindows ? Icons.folder_open_rounded : Icons.copy_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          Platform.isWindows ? 'Abrir no Explorador' : 'Copiar Caminho',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: XmeyeColors.recordRed,
+                          side: const BorderSide(color: XmeyeColors.recordRed),
+                        ),
+                        onPressed: _snapshotCount > 0 ? _confirmClearSnapshots : null,
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('Limpar Fotos'),
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _openSnapshotsFolder,
+                        icon: Icon(
+                          Platform.isWindows ? Icons.folder_open_rounded : Icons.copy_rounded,
+                          size: 18,
+                        ),
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            Platform.isWindows ? 'Abrir no Explorador' : 'Copiar Caminho',
+                          ),
+                        ),
+                      ),
                     ),
-                    label: Text(
-                      Platform.isWindows ? 'Abrir no Explorador' : 'Copiar Caminho',
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: XmeyeColors.recordRed,
+                          side: const BorderSide(color: XmeyeColors.recordRed),
+                        ),
+                        onPressed: _snapshotCount > 0 ? _confirmClearSnapshots : null,
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Limpar Fotos'),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: XmeyeColors.recordRed,
-                      side: const BorderSide(color: XmeyeColors.recordRed),
-                    ),
-                    onPressed: _snapshotCount > 0 ? _confirmClearSnapshots : null,
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: const Text('Limpar Fotos'),
-                  ),
-                ),
-              ],
+                  ],
+                );
+              },
             ),
           ],
         ),
@@ -732,44 +745,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: const <Widget>[
-                Icon(Icons.memory, color: XmeyeColors.primary, size: 22),
-                SizedBox(width: 8),
-                Text(
-                  'Especificações Técnicas da Plataforma',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: XmeyeColors.textPrimary,
-                  ),
-                ),
-              ],
+            _buildCardHeader(
+              Icons.memory_rounded,
+              'Especificações Técnicas da Plataforma',
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),
             const SizedBox(height: 10),
 
             _buildInfoRow(
-              icon: Icons.tv,
+              icon: Icons.tv_rounded,
               label: 'Motor de Vídeo:',
               value: 'MediaKit v1.2.6 (libmpv / FFmpeg acelerado por GPU)',
             ),
             const SizedBox(height: 8),
             _buildInfoRow(
-              icon: Icons.alt_route,
+              icon: Icons.alt_route_rounded,
               label: 'Pipeline Demuxer:',
               value: 'XiongmaiDemuxer (Annex-B H.264/HEVC) + MpegTsMuxer',
             ),
             const SizedBox(height: 8),
             _buildInfoRow(
-              icon: Icons.aspect_ratio,
+              icon: Icons.aspect_ratio_rounded,
               label: 'Surveillance Ratio:',
               value: '16:9 Inviolável (BoxFit.contain, sem distorção óptica)',
             ),
             const SizedBox(height: 8),
             _buildInfoRow(
-              icon: Icons.laptop_windows,
+              icon: Icons.laptop_windows_rounded,
               label: 'Persistência Win32:',
               value: 'Registro HKCU\\Software\\XmeyeLocalPro\\Window (X, Y, W, H)',
             ),
@@ -779,35 +782,199 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _buildCardHeader(IconData icon, String title) {
+    return Row(
+      children: <Widget>[
+        Icon(icon, color: XmeyeColors.primary, size: 22),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: XmeyeColors.textPrimary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSettingDropdownItem<T>({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required T value,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: XmeyeColors.primary.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, size: 18, color: XmeyeColors.primary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: XmeyeColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: XmeyeColors.textSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            decoration: BoxDecoration(
+              color: XmeyeColors.background,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.grey.shade300, width: 0.8),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<T>(
+                value: value,
+                isExpanded: true,
+                icon: const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: XmeyeColors.textSecondary,
+                ),
+                items: items,
+                onChanged: onChanged,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: XmeyeColors.textPrimary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSettingSwitchItem({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: XmeyeColors.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 18, color: XmeyeColors.primary),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: XmeyeColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: XmeyeColors.textSecondary,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Switch(
+            value: value,
+            activeThumbColor: XmeyeColors.primary,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildInfoRow({
     required IconData icon,
     required String label,
     required String value,
   }) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Icon(icon, size: 16, color: XmeyeColors.textSecondary),
-        const SizedBox(width: 8),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: XmeyeColors.textPrimary,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 16, color: XmeyeColors.textSecondary),
           ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            value,
+          const SizedBox(width: 8),
+          Text(
+            label,
             style: const TextStyle(
-              fontSize: 12,
-              color: XmeyeColors.textSecondary,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: XmeyeColors.textPrimary,
             ),
           ),
-        ),
-      ],
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 12,
+                color: XmeyeColors.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

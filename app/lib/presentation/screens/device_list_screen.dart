@@ -632,61 +632,134 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Row(
-                children: <Widget>[
-                  Text(
-                    '${channels.length} canais disponíveis',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: XmeyeColors.textSecondary,
-                      fontWeight: FontWeight.w500,
+              child: width < 450
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.only(left: 2, bottom: 8),
+                          child: Text(
+                            '${channels.length} canais disponíveis',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: XmeyeColors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 8,
+                                  ),
+                                  textStyle: const TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () => _openMonitor(
+                                  device,
+                                  initialChannel: 0,
+                                  initialGridCount: 4,
+                                ),
+                                icon: const Icon(Icons.grid_view_rounded, size: 16),
+                                label: const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('Mosaico 4 Telas'),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: XmeyeColors.primary,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 8,
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onPressed: () => _openMonitor(
+                                  device,
+                                  initialChannel: 0,
+                                  initialGridCount: device.channelCount > 4 ? 9 : 4,
+                                ),
+                                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                label: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    device.channelCount > 4
+                                        ? 'Mosaico 9 Telas'
+                                        : 'Preview Todos',
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: <Widget>[
+                        Text(
+                          '${channels.length} canais disponíveis',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: XmeyeColors.textSecondary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const Spacer(),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            textStyle: const TextStyle(fontSize: 12.5),
+                          ),
+                          onPressed: () => _openMonitor(
+                            device,
+                            initialChannel: 0,
+                            initialGridCount: 4,
+                          ),
+                          icon: const Icon(Icons.grid_view_rounded, size: 16),
+                          label: const Text('Mosaico 4 Telas'),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: XmeyeColors.primary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            textStyle: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onPressed: () => _openMonitor(
+                            device,
+                            initialChannel: 0,
+                            initialGridCount: device.channelCount > 4 ? 9 : 4,
+                          ),
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: Text(
+                            device.channelCount > 4
+                                ? 'Mosaico 9 Telas'
+                                : 'Preview Todos',
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const Spacer(),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      textStyle: const TextStyle(fontSize: 12.5),
-                    ),
-                    onPressed: () => _openMonitor(
-                      device,
-                      initialChannel: 0,
-                      initialGridCount: 4,
-                    ),
-                    icon: const Icon(Icons.grid_view_rounded, size: 16),
-                    label: const Text('Mosaico 4 Telas'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: XmeyeColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      textStyle: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    onPressed: () => _openMonitor(
-                      device,
-                      initialChannel: 0,
-                      initialGridCount: device.channelCount > 4 ? 9 : 4,
-                    ),
-                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                    label: Text(
-                      device.channelCount > 4
-                          ? 'Mosaico 9 Telas'
-                          : 'Preview Todos',
-                    ),
-                  ),
-                ],
-              ),
             ),
           ],
         );
