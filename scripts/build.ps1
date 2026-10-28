@@ -188,6 +188,10 @@ if ($Platform -eq 'All' -or $Platform -eq 'Windows') {
     Push-Location $script:AppPath
     try {
         if (-not $SkipFlutterBuild) {
+            $setupScript = Join-Path $script:RootPath "scripts\setup_plugin_junctions.py"
+            if (Test-Path $setupScript) {
+                python $setupScript 2>$null | Out-Null
+            }
             & $flutterCmd build windows --release
             if ($LASTEXITCODE -ne 0) {
                 Write-Err "Falha na compilação do Windows."
