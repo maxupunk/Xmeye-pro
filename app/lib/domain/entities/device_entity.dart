@@ -155,11 +155,23 @@ class DeviceEntity {
   });
 
   List<ChannelEntity> get effectiveChannels {
-    if (channels.isNotEmpty && channels.length >= channelCount) {
-      return channels;
+    final int targetCount = channelCount < 1
+        ? (channels.isNotEmpty ? channels.length : 1)
+        : channelCount;
+    if (channels.length == targetCount) {
+      bool ordered = true;
+      for (int i = 0; i < targetCount; i++) {
+        if (channels[i].index != i) {
+          ordered = false;
+          break;
+        }
+      }
+      if (ordered) {
+        return channels;
+      }
     }
     return List<ChannelEntity>.generate(
-      channelCount < 1 ? 1 : channelCount,
+      targetCount,
       (int idx) {
         for (final ChannelEntity ch in channels) {
           if (ch.index == idx) {
@@ -169,6 +181,50 @@ class DeviceEntity {
         return ChannelEntity(index: idx, name: 'CANAL ${idx + 1}');
       },
     );
+  }
+
+  /// Mescla a lista de canais retornada pelo NVR (`ChannelTitle`) preservando
+  /// as preferências locais configuradas pelo usuário em cada canal (`isDualLens`,
+  /// `isPtzPanInverted` e `isPtzTiltInverted`).
+  List<ChannelEntity> mergeRemoteChannels(
+    List<ChannelEntity> remoteChannels, {
+    int? remoteChannelCount,
+  }) {
+    final Map<int, ChannelEntity> existingByIndex = <int, ChannelEntity>{
+      for (final ChannelEntity ch in channels) ch.index: ch,
+    };
+    final int count = remoteChannelCount != null && remoteChannelCount > 0
+        ? remoteChannelCount
+        : (remoteChannels.isNotEmpty
+            ? remoteChannels.length
+            : (channelCount > 0 ? channelCount : 1));
+
+    return List<ChannelEntity>.generate(count, (int idx) {
+      ChannelEntity? remote;
+      for (final ChannelEntity r in remoteChannels) {
+        if (r.index == idx) {
+          remote = r;
+          break;
+        }
+      }
+      final ChannelEntity? local = existingByIndex[idx];
+      final String resolvedName =
+          (remote != null && remote.name.trim().isNotEmpty)
+              ? remote.name.trim()
+              : (local != null && local.name.trim().isNotEmpty
+                  ? local.name.trim()
+                  : 'CANAL ${idx + 1}');
+
+      return ChannelEntity(
+        index: idx,
+        name: resolvedName,
+        isDualLens: (local?.isDualLens ?? false) || (remote?.isDualLens ?? false),
+        isPtzPanInverted:
+            (local?.isPtzPanInverted ?? false) || (remote?.isPtzPanInverted ?? false),
+        isPtzTiltInverted:
+            (local?.isPtzTiltInverted ?? false) || (remote?.isPtzTiltInverted ?? false),
+      );
+    });
   }
 
   DeviceEntity copyWith({

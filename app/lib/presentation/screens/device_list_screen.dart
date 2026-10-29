@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/xmeye_theme.dart';
 import '../../core/utils/result.dart';
 import '../../data/network/dvrip_client.dart';
+import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
 import 'add_device_screen.dart';
@@ -28,8 +29,10 @@ class DeviceListScreen extends StatefulWidget {
 
 class _DeviceListScreenState extends State<DeviceListScreen> {
   List<DeviceEntity> _devices = <DeviceEntity>[];
+  AppSettingsEntity _settings = const AppSettingsEntity();
   final Set<String> _expandedDeviceIds = <String>{};
   final Map<String, String> _deviceErrors = <String, String>{};
+  final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   bool _isLoading = true;
   bool _isRefreshingStatus = false;
@@ -40,14 +43,26 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     _loadSavedDevices();
   }
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadSavedDevices() async {
     setState(() => _isLoading = true);
-    final List<DeviceEntity> list = await widget.repository.loadDevices();
+    final List<Object> results = await Future.wait<Object>(<Future<Object>>[
+      widget.repository.loadDevices(),
+      widget.repository.loadSettings(),
+    ]);
     if (!mounted) {
       return;
     }
+    final List<DeviceEntity> list = results[0] as List<DeviceEntity>;
+    final AppSettingsEntity settings = results[1] as AppSettingsEntity;
     setState(() {
       _devices = list;
+      _settings = settings;
       for (final DeviceEntity d in list) {
         _expandedDeviceIds.add(d.id);
       }
@@ -64,45 +79,86 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     }
     setState(() => _isRefreshingStatus = true);
 
-    for (int i = 0; i < _devices.length; i++) {
-      final DeviceEntity d = _devices[i];
-      final DvripClient client = DvripClient(
-        host: d.host,
-        port: d.tcpPort,
-        timeout: const Duration(seconds: 4),
-      );
-      final Result<DvripSessionInfo> res = await client.loginAndFetchInfo(
-        username: d.username,
-        password: d.password,
-      );
-      await client.close();
-
-      if (!mounted) {
-        return;
-      }
-
-      if (res is Success<DvripSessionInfo>) {
-        final DvripSessionInfo info = res.value;
-        final DeviceEntity updated = d.copyWith(
-          isOnline: true,
-          channelCount: info.channelCount,
-          channels: info.channels,
-          serialNumber:
-              info.serialNumber.isNotEmpty ? info.serialNumber : d.serialNumber,
-          deviceType: info.deviceType,
-        );
-        await widget.repository.saveDevice(updated);
-        setState(() {
-          _deviceErrors.remove(d.id);
-          _devices[i] = updated;
-        });
-      } else if (res is Failure<DvripSessionInfo>) {
-        setState(() {
-          _deviceErrors[d.id] = res.message;
-          _devices[i] = d.copyWith(isOnline: false);
-        });
-      }
+    final AppSettingsEntity settings = await widget.repository.loadSettings();
+    if (!mounted) {
+      return;
     }
+    _settings = settings;
+
+    final Duration timeout = Duration(
+      seconds: settings.dvripTimeoutSeconds.clamp(2, 30),
+    );
+    final Duration keepAlive = Duration(
+      seconds: settings.keepAliveSeconds.clamp(5, 120),
+    );
+
+    final List<DeviceEntity> snapshot = List<DeviceEntity>.from(_devices);
+    await Future.wait<void>(
+      snapshot.map((DeviceEntity d) async {
+        final DvripClient client = DvripClient(
+          host: d.host,
+          port: d.tcpPort,
+          timeout: timeout,
+          keepAliveInterval: keepAlive,
+        );
+        final Result<DvripSessionInfo> res = await client.loginAndFetchInfo(
+          username: d.username,
+          password: d.password,
+        );
+        await client.close();
+
+        if (!mounted) {
+          return;
+        }
+
+        final int idx = _devices.indexWhere(
+          (DeviceEntity item) => item.id == d.id,
+        );
+        if (idx < 0) {
+          return;
+        }
+        final DeviceEntity current = _devices[idx];
+
+        if (res is Success<DvripSessionInfo>) {
+          final DvripSessionInfo info = res.value;
+          final DeviceEntity updated = current.copyWith(
+            isOnline: true,
+            channelCount: info.channelCount,
+            channels: current.mergeRemoteChannels(
+              info.channels,
+              remoteChannelCount: info.channelCount,
+            ),
+            serialNumber: info.serialNumber.isNotEmpty
+                ? info.serialNumber
+                : current.serialNumber,
+            deviceType: info.deviceType,
+          );
+          await widget.repository.saveDevice(updated);
+          if (!mounted) {
+            return;
+          }
+          setState(() {
+            _deviceErrors.remove(current.id);
+            final int targetIdx = _devices.indexWhere(
+              (DeviceEntity item) => item.id == current.id,
+            );
+            if (targetIdx >= 0) {
+              _devices[targetIdx] = updated;
+            }
+          });
+        } else if (res is Failure<DvripSessionInfo>) {
+          setState(() {
+            _deviceErrors[current.id] = res.message;
+            final int targetIdx = _devices.indexWhere(
+              (DeviceEntity item) => item.id == current.id,
+            );
+            if (targetIdx >= 0) {
+              _devices[targetIdx] = current.copyWith(isOnline: false);
+            }
+          });
+        }
+      }),
+    );
 
     if (mounted) {
       setState(() => _isRefreshingStatus = false);
@@ -112,7 +168,10 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   Future<void> _openAddOrEditDevice([DeviceEntity? existing]) async {
     final DeviceEntity? result = await Navigator.of(context).push<DeviceEntity>(
       MaterialPageRoute<DeviceEntity>(
-        builder: (_) => AddDeviceScreen(existingDevice: existing),
+        builder: (_) => AddDeviceScreen(
+          existingDevice: existing,
+          repository: widget.repository,
+        ),
       ),
     );
     if (result != null) {
@@ -173,14 +232,18 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
   }
 
   void _openPlayback(DeviceEntity device, {int initialChannel = 0}) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlaybackScreen(
-          device: device,
-          initialChannelIndex: initialChannel,
-        ),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => PlaybackScreen(
+              device: device,
+              initialChannelIndex: initialChannel,
+              repository: widget.repository,
+              onSnapshotsChanged: widget.onSnapshotsChanged,
+            ),
+          ),
+        )
+        .then((_) => widget.onSnapshotsChanged?.call());
   }
 
   Future<void> _toggleChannelDualLens(
@@ -281,10 +344,21 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             color: Colors.white,
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
             child: TextField(
+              controller: _searchController,
               onChanged: (String v) => setState(() => _searchQuery = v),
               decoration: InputDecoration(
                 hintText: 'Filtrar dispositivo por nome, IP ou serial...',
                 prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Limpar busca',
+                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
                 isDense: true,
                 filled: true,
                 fillColor: XmeyeColors.background,
@@ -304,12 +378,17 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : filtered.isEmpty
                     ? _buildEmptyState()
-                    : ListView.builder(
-                        padding: const EdgeInsets.only(top: 6, bottom: 24),
-                        itemCount: filtered.length,
-                        itemBuilder: (BuildContext context, int index) {
-                          return _buildDeviceCard(filtered[index]);
-                        },
+                    : RefreshIndicator(
+                        onRefresh: _refreshOnlineStatuses,
+                        color: XmeyeColors.primary,
+                        child: ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.only(top: 6, bottom: 24),
+                          itemCount: filtered.length,
+                          itemBuilder: (BuildContext context, int index) {
+                            return _buildDeviceCard(filtered[index]);
+                          },
+                        ),
                       ),
           ),
         ],
@@ -383,7 +462,8 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             onTap: () => _openMonitor(
               device,
               initialChannel: 0,
-              initialGridCount: device.channelCount > 1 ? 4 : 1,
+              initialGridCount:
+                  device.channelCount > 1 ? _settings.defaultGridCount : 1,
             ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),

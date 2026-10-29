@@ -212,11 +212,12 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         return;
       }
       if (_liveClockDateTime != null) {
-        setState(() {
-          _liveClockDateTime =
-              _liveClockDateTime!.add(const Duration(seconds: 1));
-          _deviceClockTime = _formatDateTime(_liveClockDateTime!);
-        });
+        _liveClockDateTime =
+            _liveClockDateTime!.add(const Duration(seconds: 1));
+        _deviceClockTime = _formatDateTime(_liveClockDateTime!);
+        if (_tabController.index == 6) {
+          setState(() {});
+        }
       }
     });
     setState(() {});
@@ -342,6 +343,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
 
   void _showFeedback(String message, {bool isError = false}) {
     if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
@@ -2025,13 +2027,18 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     if (mounted) setState(() => _isSaving = false);
     if (res.isSuccess) {
       _channelTitles = titles;
-      // Atualiza também na lista do dispositivo localmente
-      final List<ChannelEntity> updatedChannels = <ChannelEntity>[];
+      // Atualiza também na lista do dispositivo localmente preservando configurações por canal
+      final List<ChannelEntity> remoteChannels = <ChannelEntity>[];
       for (int i = 0; i < titles.length; i++) {
-        updatedChannels.add(ChannelEntity(index: i, name: titles[i]));
+        remoteChannels.add(ChannelEntity(index: i, name: titles[i]));
       }
+      final List<ChannelEntity> mergedChannels =
+          widget.device.mergeRemoteChannels(
+            remoteChannels,
+            remoteChannelCount: titles.length,
+          );
       await widget.repository.saveDevice(
-        widget.device.copyWith(channels: updatedChannels),
+        widget.device.copyWith(channels: mergedChannels),
       );
       _showFeedback('Nomes de todos os canais salvos com sucesso no NVR!');
     } else {

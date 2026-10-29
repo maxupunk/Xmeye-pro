@@ -1,10 +1,12 @@
 import 'dart:typed_data';
 
-/// Tipo de quadro encapsulado no fluxo de mídia Xiongmai (`msg_id = 1412` / `1422`).
+import 'g711_codec.dart';
+
+/// Tipo de quadro encapsulado no fluxo de mídia Xiongmai (`msg_id = 1412` / `1422` / `1432`).
 enum XiongmaiFrameType {
   videoIFrame, // 0xFC (H.264/H.265) ou 0xFE - Header de 16 bytes
   videoPFrame, // 0xFD - Header de 8 bytes
-  audioFrame, // 0xFA - Header de 8 bytes (G.711A)
+  audioFrame, // 0xFA - Header de 8 bytes (G.711A / G.711U / PCM)
   infoFrame, // 0xF9 - Header de 8 bytes
 }
 
@@ -13,18 +15,24 @@ class XiongmaiFrame {
   final XiongmaiFrameType type;
   final int marker;
   final String codec; // 'h264' ou 'hevc'
+  final int audioCodecId; // 0x0E = G.711A, 0x07/0x0D = G.711U, 0x01 = PCM16
+  final int audioSampleRate; // ex: 8000 Hz
   final Uint8List data;
 
   const XiongmaiFrame({
     required this.type,
     required this.marker,
     this.codec = 'h264',
+    this.audioCodecId = G711Codec.codecG711ALaw,
+    this.audioSampleRate = 8000,
     required this.data,
   });
 
   bool get isVideo =>
       type == XiongmaiFrameType.videoIFrame ||
       type == XiongmaiFrameType.videoPFrame;
+
+  bool get isAudio => type == XiongmaiFrameType.audioFrame;
 }
 
 /// Demuxer binário para o formato proprietário Xiongmai (`00 00 01 FC/FE/FD/FA/F9`).
@@ -32,6 +40,7 @@ class XiongmaiFrame {
 class XiongmaiDemuxer {
   final BytesBuilder _buffer = BytesBuilder(copy: false);
   String _detectedCodec = 'h264';
+  int _expectedFrameTotalSize = 0;
 
   /// Retorna `'hevc'` se o canal for H.265 (`byte[4] == 0x03`) ou `'h264'` (`byte[4] == 0x02`).
   String get detectedCodec => _detectedCodec;
@@ -42,9 +51,20 @@ class XiongmaiDemuxer {
       return const <XiongmaiFrame>[];
     }
     _buffer.add(chunk);
+
+    // Fast-path O(1): evita achatar e copiar o buffer enquanto um quadro grande (ex: I-Frame 4K/1080p)
+    // ainda não recebeu todos os fragmentos TCP necessários.
+    if (_expectedFrameTotalSize > 0 && _buffer.length < _expectedFrameTotalSize) {
+      return const <XiongmaiFrame>[];
+    }
+    if (_buffer.length < 8) {
+      return const <XiongmaiFrame>[];
+    }
+
     final Uint8List bytes = _buffer.takeBytes();
     final List<XiongmaiFrame> frames = <XiongmaiFrame>[];
     int pos = 0;
+    _expectedFrameTotalSize = 0;
 
     while (pos + 8 <= bytes.length) {
       if (bytes[pos] != 0x00 ||
@@ -68,6 +88,7 @@ class XiongmaiDemuxer {
       if (marker == 0xFC || marker == 0xFE) {
         // I-Frame: cabeçalho de 16 bytes, byte[4] = codec (0x02=H264, 0x03=HEVC ou 0x53 em HD), uint32 len em 12..15
         if (pos + 16 > bytes.length) {
+          _expectedFrameTotalSize = 16;
           break;
         }
         final int codecByte = bytes[pos + 4];
@@ -84,6 +105,7 @@ class XiongmaiDemuxer {
           continue;
         }
         if (pos + 16 + payloadLen > bytes.length) {
+          _expectedFrameTotalSize = 16 + payloadLen;
           break;
         }
         final Uint8List payload = Uint8List.fromList(
@@ -124,6 +146,7 @@ class XiongmaiDemuxer {
           continue;
         }
         if (pos + 8 + payloadLen > bytes.length) {
+          _expectedFrameTotalSize = 8 + payloadLen;
           break;
         }
         final Uint8List payload = Uint8List.fromList(
@@ -143,8 +166,11 @@ class XiongmaiDemuxer {
         final ByteData view = ByteData.sublistView(bytes, pos, pos + 8);
         final int payloadLen = view.getUint16(6, Endian.little);
         if (pos + 8 + payloadLen > bytes.length) {
+          _expectedFrameTotalSize = 8 + payloadLen;
           break;
         }
+        final int audioCodecByte = bytes[pos + 4];
+        final int audioRateIdx = bytes[pos + 5];
         final Uint8List payload = Uint8List.fromList(
           Uint8List.sublistView(bytes, pos + 8, pos + 8 + payloadLen),
         );
@@ -155,6 +181,11 @@ class XiongmaiDemuxer {
                 : XiongmaiFrameType.infoFrame,
             marker: marker,
             codec: _detectedCodec,
+            audioCodecId: audioCodecByte != 0
+                ? audioCodecByte
+                : G711Codec.codecG711ALaw,
+            audioSampleRate:
+                G711Codec.sampleRateFromXiongmaiIndex(audioRateIdx),
             data: payload,
           ),
         );
@@ -200,5 +231,8 @@ class XiongmaiDemuxer {
     return -1;
   }
 
-  void clear() => _buffer.clear();
+  void clear() {
+    _buffer.clear();
+    _expectedFrameTotalSize = 0;
+  }
 }

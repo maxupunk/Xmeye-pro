@@ -71,6 +71,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _settings = newSettings);
     await widget.repository.saveSettings(newSettings);
     if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Configuração salva com sucesso!'),
@@ -554,6 +555,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: _settings.autoAudioOnSelect,
               onChanged: (bool val) {
                 _updateSettings(_settings.copyWith(autoAudioOnSelect: val));
+              },
+            ),
+            const Divider(height: 1),
+
+            _buildSettingDropdownItem<PlaybackZoomOption>(
+              icon: Icons.zoom_in_map_rounded,
+              title: 'Zoom Inicial da Linha do Tempo (Gravações)',
+              subtitle: 'Escala padrão ao abrir a tela de Reprodução Remota',
+              value: _settings.defaultPlaybackZoom,
+              items: PlaybackZoomOption.values.map((PlaybackZoomOption z) {
+                return DropdownMenuItem<PlaybackZoomOption>(
+                  value: z,
+                  child: Text('Janela de ${z.label}'),
+                );
+              }).toList(),
+              onChanged: (PlaybackZoomOption? val) {
+                if (val != null) {
+                  _updateSettings(_settings.copyWith(defaultPlaybackZoom: val));
+                }
+              },
+            ),
+            const Divider(height: 1),
+
+            _buildSettingDropdownItem<int>(
+              icon: Icons.filter_alt_outlined,
+              title: 'Filtro Inicial de Eventos (Gravações)',
+              subtitle: 'Tipo de gravação exibida por padrão na Reprodução Remota',
+              value: _settings.defaultPlaybackFilter,
+              items: const <DropdownMenuItem<int>>[
+                DropdownMenuItem<int>(value: 0, child: Text('Todos os Eventos')),
+                DropdownMenuItem<int>(value: 1, child: Text('Somente Movimento')),
+                DropdownMenuItem<int>(value: 2, child: Text('Somente Contínuo')),
+              ],
+              onChanged: (int? val) {
+                if (val != null) {
+                  _updateSettings(
+                    _settings.copyWith(defaultPlaybackFilter: val),
+                  );
+                }
               },
             ),
           ],

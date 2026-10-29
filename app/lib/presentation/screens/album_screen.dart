@@ -39,11 +39,44 @@ class AlbumScreenState extends State<AlbumScreen> {
   }
 
   Future<void> _deleteSnapshot(File file) async {
+    final String fileName = file.path.split(Platform.pathSeparator).last;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('Excluir Captura?'),
+        content: Text('Deseja excluir permanentemente a foto "$fileName"?'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: XmeyeColors.recordRed,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) {
+      return;
+    }
     try {
       if (await file.exists()) {
         await file.delete();
       }
       await reloadSnapshots();
+    } catch (_) {}
+  }
+
+  Future<void> _revealInExplorer(File file) async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    try {
+      await Process.run('explorer.exe', <String>['/select,${file.path}']);
     } catch (_) {}
   }
 
@@ -82,6 +115,15 @@ class AlbumScreenState extends State<AlbumScreen> {
               top: 10,
               child: Row(
                 children: <Widget>[
+                  if (Platform.isWindows)
+                    IconButton(
+                      tooltip: 'Mostrar no Explorador de Arquivos',
+                      icon: const Icon(
+                        Icons.folder_open_rounded,
+                        color: Colors.white,
+                      ),
+                      onPressed: () => _revealInExplorer(file),
+                    ),
                   IconButton(
                     tooltip: 'Excluir Captura',
                     icon: const Icon(
@@ -174,6 +216,7 @@ class AlbumScreenState extends State<AlbumScreen> {
                               child: Image.file(
                                 file,
                                 fit: BoxFit.cover,
+                                cacheWidth: 480,
                                 errorBuilder: (_, _, _) => const Center(
                                   child: Icon(Icons.broken_image_outlined),
                                 ),

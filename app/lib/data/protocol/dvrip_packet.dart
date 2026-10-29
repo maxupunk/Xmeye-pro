@@ -74,8 +74,12 @@ class DvripPacket {
 
 /// Acumulador de stream TCP que reconstrói pacotes `DvripPacket` completos
 /// mesmo quando fragmentados em múltiplos segmentos TCP.
+///
+/// Otimizado com fast-path $O(1)$ para evitar cópias de memória intermediárias
+/// (`takeBytes`) enquanto um pacote de mídia grande ainda está incompleto.
 class DvripStreamFramer {
   final BytesBuilder _buffer = BytesBuilder(copy: false);
+  int _expectedTotalSize = 0;
 
   /// Adiciona novos bytes recebidos do socket e retorna todos os pacotes completos disponíveis.
   List<DvripPacket> addChunk(Uint8List chunk) {
@@ -83,8 +87,19 @@ class DvripStreamFramer {
       return const <DvripPacket>[];
     }
     _buffer.add(chunk);
-    Uint8List current = _buffer.takeBytes();
+
+    // Fast-path O(1): se já conhecemos o tamanho do pacote atual e ainda não chegaram
+    // bytes suficientes no buffer TCP, evitamos achatar/copiar o BytesBuilder.
+    if (_expectedTotalSize > 0 && _buffer.length < _expectedTotalSize) {
+      return const <DvripPacket>[];
+    }
+    if (_buffer.length < DvripPacket.headerSize) {
+      return const <DvripPacket>[];
+    }
+
+    final Uint8List current = _buffer.takeBytes();
     int offset = 0;
+    _expectedTotalSize = 0;
     final List<DvripPacket> packets = <DvripPacket>[];
 
     while (current.length - offset >= DvripPacket.headerSize) {
@@ -122,7 +137,8 @@ class DvripStreamFramer {
 
       final int totalPacketSize = DvripPacket.headerSize + bodyLength;
       if (current.length - offset < totalPacketSize) {
-        // Aguarda mais bytes do socket TCP
+        // Registra o tamanho total esperado para evitar flatten nas próximas leituras TCP
+        _expectedTotalSize = totalPacketSize;
         break;
       }
 
@@ -154,6 +170,9 @@ class DvripStreamFramer {
     return packets;
   }
 
-  void clear() => _buffer.clear();
+  void clear() {
+    _buffer.clear();
+    _expectedTotalSize = 0;
+  }
 }
 

@@ -10,7 +10,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../../core/theme/xmeye_theme.dart';
 import '../../core/utils/result.dart';
 import '../../data/network/dvrip_client.dart';
+import '../../data/network/native_audio_service.dart';
 import '../../data/network/rtsp_url_builder.dart';
+import '../../data/network/talk_intercom_service.dart';
 import '../../data/repositories/local_device_repository.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
@@ -47,6 +49,7 @@ class MonitorScreen extends StatefulWidget {
 
 class _MonitorScreenState extends State<MonitorScreen> {
   late DeviceEntity _device;
+  AppSettingsEntity _settings = const AppSettingsEntity();
   final Map<int, Player> _players = <int, Player>{};
   final Map<int, VideoController> _controllers = <int, VideoController>{};
   final Map<int, LiveChannelProxy> _proxies = <int, LiveChannelProxy>{};
@@ -59,7 +62,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
   DvripClient? _ptzClient;
   Timer? _bitrateTimer;
   int _lastTotalBytes = 0;
-  double _currentKbps = 0.0;
+  final ValueNotifier<double> _kbpsNotifier = ValueNotifier<double>(0.0);
 
   late int _selectedChannel;
   int _gridCount = 4;
@@ -68,9 +71,18 @@ class _MonitorScreenState extends State<MonitorScreen> {
   bool _isMuted = true;
   bool _isFullscreen = false;
   bool _showPtzPanel = false;
+  bool _showTalkPanel = false;
   bool _showOverlayControls = true;
   bool _showPtzOverlay = false;
   Timer? _overlayTimer;
+  final Set<int> _audioVerifiedChannels = <int>{};
+  final TalkIntercomService _talkService = TalkIntercomService();
+  TalkTargetMode _talkTargetMode = TalkTargetMode.ipcChannel;
+  bool _isTalkActive = false;
+  bool _isTalkConnecting = false;
+  bool _isHandsFreeTalk = false;
+  DateTime? _talkPointerDownAt;
+  bool _pendingPushToTalkRelease = false;
   int _ptzStepSpeed = 4;
   int _presetNumber = 1;
   Timer? _ptzWatchdogTimer;
@@ -120,9 +132,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
       final int delta = total - _lastTotalBytes;
       _lastTotalBytes = total;
       if (mounted && delta >= 0) {
-        setState(() {
-          _currentKbps = delta / 1024.0;
-        });
+        _kbpsNotifier.value = delta / 1024.0;
       }
     });
   }
@@ -131,15 +141,22 @@ class _MonitorScreenState extends State<MonitorScreen> {
     final AppSettingsEntity settings = await widget.repository.loadSettings();
     if (mounted) {
       setState(() {
+        _settings = settings;
         _dualLensMode = settings.dualLensMode;
         _isMuted = !settings.autoAudioOnSelect;
+        if (widget.initialGridCount == null && _device.channelCount > 1) {
+          _gridCount = settings.defaultGridCount;
+          _previousGridCountBeforeSingle = settings.defaultGridCount;
+          _currentPage = _pageIndexForChannel(_selectedChannel);
+        }
       });
     }
 
     final DvripClient client = DvripClient(
       host: _device.host,
       port: _device.tcpPort,
-      timeout: Duration(seconds: settings.dvripTimeoutSeconds),
+      timeout: Duration(seconds: settings.dvripTimeoutSeconds.clamp(2, 30)),
+      keepAliveInterval: Duration(seconds: settings.keepAliveSeconds.clamp(5, 120)),
     );
     final Result<DvripSessionInfo> res = await client.loginAndFetchInfo(
       username: _device.username,
@@ -151,32 +168,39 @@ class _MonitorScreenState extends State<MonitorScreen> {
     }
 
     if (res is Success<DvripSessionInfo>) {
+      _ptzClient?.close();
       _ptzClient = client;
       final DvripSessionInfo info = res.value;
-      if (info.channelCount != _device.channelCount ||
-          _device.channels.length != info.channels.length) {
-        final DeviceEntity updated = _device.copyWith(
-          isOnline: true,
-          channelCount: info.channelCount,
-          channels: info.channels,
-          deviceType: info.deviceType,
-          serialNumber: info.serialNumber.isNotEmpty
-              ? info.serialNumber
-              : _device.serialNumber,
-        );
-        await widget.repository.saveDevice(updated);
-        if (!mounted) {
-          return;
-        }
-        setState(() {
-          _device = updated;
-          if (widget.initialGridCount == null && updated.channelCount > 1) {
-            _gridCount = 4;
-            _previousGridCountBeforeSingle = 4;
-            _currentPage = _pageIndexForChannel(_selectedChannel);
-          }
-        });
+      final List<ChannelEntity> mergedChannels = _device.mergeRemoteChannels(
+        info.channels,
+        remoteChannelCount: info.channelCount,
+      );
+      final DeviceEntity updated = _device.copyWith(
+        isOnline: true,
+        channelCount: info.channelCount,
+        channels: mergedChannels,
+        deviceType: info.deviceType,
+        serialNumber: info.serialNumber.isNotEmpty
+            ? info.serialNumber
+            : _device.serialNumber,
+      );
+      await widget.repository.saveDevice(updated);
+      if (!mounted) {
+        return;
       }
+      setState(() {
+        _device = updated;
+        for (final ChannelEntity ch in updated.effectiveChannels) {
+          if (ch.isDualLens) {
+            _dualLensChannels.add(ch.index);
+          }
+        }
+        if (widget.initialGridCount == null && updated.channelCount > 1) {
+          _gridCount = settings.defaultGridCount;
+          _previousGridCountBeforeSingle = settings.defaultGridCount;
+          _currentPage = _pageIndexForChannel(_selectedChannel);
+        }
+      });
       await _syncVisiblePlayers();
     } else if (res is Failure<DvripSessionInfo>) {
       await client.close();
@@ -275,7 +299,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
     }
 
     // Abre os canais visíveis e sincroniza a qualidade adequada (definida nas Configurações)
-    final AppSettingsEntity settings = await widget.repository.loadSettings();
+    final AppSettingsEntity settings = _settings;
     for (final int ch in visible) {
       final StreamQuality defaultQuality = _gridCount == 1
           ? settings.singleStreamQuality
@@ -321,7 +345,8 @@ class _MonitorScreenState extends State<MonitorScreen> {
       final LiveChannelProxy? oldProxy = _proxies.remove(channelIndex);
       await oldProxy?.stop();
 
-      final LiveChannelProxy proxy = LiveChannelProxy();
+      final LiveChannelProxy proxy = LiveChannelProxy()
+        ..isAudioEnabled = !_isMuted && channelIndex == _selectedChannel;
       proxyInstance = proxy;
       _proxies[channelIndex] = proxy;
 
@@ -329,6 +354,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
         device: _device,
         channelIndex: channelIndex,
         quality: quality,
+        timeout: Duration(seconds: _settings.dvripTimeoutSeconds.clamp(2, 30)),
+        keepAliveInterval:
+            Duration(seconds: _settings.keepAliveSeconds.clamp(5, 120)),
       );
 
       if (!mounted) {
@@ -379,10 +407,21 @@ class _MonitorScreenState extends State<MonitorScreen> {
             final double ratio = w / h;
             if (ratio < 1.18 && !_dualLensChannels.contains(channelIndex)) {
               if (mounted) {
+                final List<ChannelEntity> updatedChannels =
+                    _device.effectiveChannels.map((ChannelEntity c) {
+                  if (c.index == channelIndex) {
+                    return c.copyWith(isDualLens: true);
+                  }
+                  return c;
+                }).toList();
+                final DeviceEntity updatedDev =
+                    _device.copyWith(channels: updatedChannels);
                 setState(() {
+                  _device = updatedDev;
                   _dualLensChannels.add(channelIndex);
                   _currentPage = _pageIndexForChannel(_selectedChannel);
                 });
+                unawaited(widget.repository.saveDevice(updatedDev));
                 _syncVisiblePlayers();
               }
             }
@@ -414,11 +453,137 @@ class _MonitorScreenState extends State<MonitorScreen> {
   }
 
   Future<void> _applyAudioFocus() async {
+    for (final MapEntry<int, LiveChannelProxy> entry in _proxies.entries) {
+      entry.value.isAudioEnabled = !_isMuted && entry.key == _selectedChannel;
+    }
     for (final MapEntry<int, Player> entry in _players.entries) {
       final bool enableAudio = !_isMuted && entry.key == _selectedChannel;
       try {
         await entry.value.setVolume(enableAudio ? 100.0 : 0.0);
       } catch (_) {}
+    }
+    if (_isMuted) {
+      await NativeAudioService.instance.stopPlayback();
+    } else {
+      unawaited(_ensureSelectedChannelAudioOnNvr(_selectedChannel));
+    }
+  }
+
+  Future<void> _ensureSelectedChannelAudioOnNvr(int channelIndex) async {
+    if (_audioVerifiedChannels.contains(channelIndex)) {
+      return;
+    }
+    final DvripClient? client = _ptzClient;
+    if (client == null || !client.isConnected) {
+      return;
+    }
+    _audioVerifiedChannels.add(channelIndex);
+    final Result<bool> res =
+        await client.ensureChannelAudioEnabled(channelIndex);
+    if (!mounted) {
+      return;
+    }
+    if (res is Success<bool> && res.value) {
+      // O fluxo estava com AudioEnable = false no NVR e acabou de ser ativado;
+      // reconecta o stream do canal para que o NVR passe a enviar os pacotes 0xFA de áudio!
+      final StreamQuality quality =
+          _channelQualities[channelIndex] ?? StreamQuality.sdExtra;
+      await _openChannelStream(channelIndex, quality);
+    }
+  }
+
+  Future<void> _startTalkSession({required bool handsFree}) async {
+    if (_isTalkConnecting) {
+      return;
+    }
+    _pendingPushToTalkRelease = false;
+    if (_talkService.isSessionActive &&
+        _talkService.activeChannel == _selectedChannel &&
+        _talkService.targetMode == _talkTargetMode) {
+      await _talkService.setTransmitting(true);
+      if (mounted) {
+        setState(() {
+          _isTalkActive = true;
+          _isHandsFreeTalk = handsFree;
+        });
+      }
+      return;
+    }
+
+    setState(() {
+      _isTalkConnecting = true;
+      _isHandsFreeTalk = handsFree;
+    });
+
+    final Result<void> res = await _talkService.startTalk(
+      device: _device,
+      channelIndex: _selectedChannel,
+      mode: _talkTargetMode,
+      timeout: Duration(seconds: _settings.dvripTimeoutSeconds.clamp(3, 15)),
+    );
+
+    if (!mounted) {
+      await _talkService.stopTalk();
+      return;
+    }
+
+    if (res is Failure<void>) {
+      setState(() {
+        _isTalkConnecting = false;
+        _isTalkActive = false;
+        _isHandsFreeTalk = false;
+        _pendingPushToTalkRelease = false;
+      });
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          backgroundColor: XmeyeColors.recordRed,
+        ),
+      );
+      return;
+    }
+
+    if (_pendingPushToTalkRelease && !_isHandsFreeTalk) {
+      _pendingPushToTalkRelease = false;
+      await _endTalkSession();
+      return;
+    }
+
+    setState(() {
+      _isTalkConnecting = false;
+      _isTalkActive = true;
+    });
+  }
+
+  Future<void> _stopPushToTalk() async {
+    if (_isHandsFreeTalk) {
+      return;
+    }
+    if (_isTalkConnecting) {
+      _pendingPushToTalkRelease = true;
+      return;
+    }
+    await _endTalkSession();
+  }
+
+  Future<void> _endTalkSession() async {
+    _pendingPushToTalkRelease = false;
+    await _talkService.stopTalk();
+    if (mounted) {
+      setState(() {
+        _isTalkActive = false;
+        _isTalkConnecting = false;
+        _isHandsFreeTalk = false;
+      });
+    }
+  }
+
+  Future<void> _toggleHandsFreeTalk() async {
+    if (_isTalkActive || _isTalkConnecting) {
+      await _endTalkSession();
+    } else {
+      await _startTalkSession(handsFree: true);
     }
   }
 
@@ -749,7 +914,10 @@ class _MonitorScreenState extends State<MonitorScreen> {
     _ptzWatchdogTimer?.cancel();
     _ptzPulseStopTimer?.cancel();
     _executePtzStop();
+    _talkService.stopTalk();
+    NativeAudioService.instance.stopPlayback();
     _bitrateTimer?.cancel();
+    _kbpsNotifier.dispose();
     _ptzClient?.close();
     for (final LiveChannelProxy proxy in _proxies.values) {
       proxy.stop();
@@ -794,12 +962,35 @@ class _MonitorScreenState extends State<MonitorScreen> {
     final List<List<int>> pages = _computePages();
     final int totalPages = pages.length;
 
-    return Scaffold(
-      backgroundColor:
-          isImmersive ? Colors.black : XmeyeColors.background,
-      appBar: isImmersive
-          ? null
-          : AppBar(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_isFullscreen) {
+            _exitImmersiveMode();
+          } else if (_showPtzPanel) {
+            _stopPtzCommand();
+            setState(() => _showPtzPanel = false);
+          } else if (_showTalkPanel) {
+            setState(() => _showTalkPanel = false);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.f11): _toggleFullscreenMode,
+        const SingleActivator(LogicalKeyboardKey.arrowRight):
+            _nextPageOrChannel,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): _prevPageOrChannel,
+        const SingleActivator(LogicalKeyboardKey.keyM): () {
+          setState(() => _isMuted = !_isMuted);
+          _applyAudioFocus();
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor:
+              isImmersive ? Colors.black : XmeyeColors.background,
+          appBar: isImmersive
+              ? null
+              : AppBar(
               title: Text(
                 '${_device.name} - ${activeChannel.codeLabel} (${activeChannel.name})',
               ),
@@ -934,14 +1125,19 @@ class _MonitorScreenState extends State<MonitorScreen> {
                       color: XmeyeColors.onlineGreen,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      'DVRIP ${_device.host}:${_device.tcpPort} • '
-                      'Canal ${activeChannel.displayNumber}/${_device.channelCount} • '
-                      '${_currentKbps.toStringAsFixed(1)} KB/s',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                      ),
+                    ValueListenableBuilder<double>(
+                      valueListenable: _kbpsNotifier,
+                      builder: (BuildContext context, double kbps, _) {
+                        return Text(
+                          'DVRIP ${_device.host}:${_device.tcpPort} • '
+                          'Canal ${activeChannel.displayNumber}/${_device.channelCount} • '
+                          '${kbps.toStringAsFixed(1)} KB/s',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                          ),
+                        );
+                      },
                     ),
                     const Spacer(),
                     if (_gridCount > 1 && totalPages > 1) ...<Widget>[
@@ -1007,68 +1203,105 @@ class _MonitorScreenState extends State<MonitorScreen> {
               ),
 
               Container(
+                width: double.infinity,
                 color: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: <Widget>[
-                    _buildCenterAction(
-                      icon: _isMuted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-                      label: _isMuted ? 'Sem Áudio' : 'Áudio Ativo',
-                      isActive: !_isMuted,
-                      onTap: () {
-                        setState(() => _isMuted = !_isMuted);
-                        _applyAudioFocus();
-                      },
-                    ),
-                    _buildCenterAction(
-                      icon: Icons.camera_alt_outlined,
-                      label: 'Capturar',
-                      onTap: _captureSnapshot,
-                    ),
-                    _buildCenterAction(
-                      icon: Icons.hd_outlined,
-                      label: 'Fluxo ${activeQuality.label}',
-                      isActive: activeQuality == StreamQuality.hdMain,
-                      onTap: _toggleSelectedQuality,
-                    ),
-                    _buildCenterAction(
-                      icon: Icons.control_camera_outlined,
-                      label: 'PTZ',
-                      isActive: _showPtzPanel,
-                      onTap: () {
-                        setState(() => _showPtzPanel = !_showPtzPanel);
-                        if (_showPtzPanel) {
-                          _autoDetectPtzInversion(_selectedChannel);
-                        } else {
-                          _stopPtzCommand();
-                        }
-                      },
-                    ),
-                    _buildCenterAction(
-                      icon: Icons.tune_outlined,
-                      label: 'Config NVR',
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => NvrSettingsScreen(
-                              device: _device,
-                              repository: widget.repository,
-                              initialChannelIndex: _selectedChannel,
-                            ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: availableWidth),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: <Widget>[
+                        _buildCenterAction(
+                          icon: _isMuted
+                              ? Icons.volume_off_outlined
+                              : Icons.volume_up_outlined,
+                          label: _isMuted ? 'Sem Áudio' : 'Áudio Ativo',
+                          isActive: !_isMuted,
+                          onTap: () {
+                            setState(() => _isMuted = !_isMuted);
+                            _applyAudioFocus();
+                          },
+                        ),
+                        GestureDetector(
+                          onLongPressStart: (_) =>
+                              _startTalkSession(handsFree: false),
+                          onLongPressEnd: (_) => _stopPushToTalk(),
+                          onLongPressCancel: _stopPushToTalk,
+                          child: _buildCenterAction(
+                            icon: _isTalkActive
+                                ? Icons.mic_rounded
+                                : Icons.mic_none_rounded,
+                            label: _isTalkActive
+                                ? 'Falando...'
+                                : (_showTalkPanel ? 'Intercom' : 'Falar'),
+                            isActive: _isTalkActive || _showTalkPanel,
+                            onTap: () {
+                              setState(() {
+                                _showTalkPanel = !_showTalkPanel;
+                                if (_showTalkPanel) {
+                                  _showPtzPanel = false;
+                                }
+                              });
+                            },
                           ),
-                        ).then((_) => _initSessionAndChannels());
-                      },
+                        ),
+                        _buildCenterAction(
+                          icon: Icons.camera_alt_outlined,
+                          label: 'Capturar',
+                          onTap: _captureSnapshot,
+                        ),
+                        _buildCenterAction(
+                          icon: Icons.hd_outlined,
+                          label: 'Fluxo ${activeQuality.label}',
+                          isActive: activeQuality == StreamQuality.hdMain,
+                          onTap: _toggleSelectedQuality,
+                        ),
+                        _buildCenterAction(
+                          icon: Icons.control_camera_outlined,
+                          label: 'PTZ',
+                          isActive: _showPtzPanel,
+                          onTap: () {
+                            setState(() {
+                              _showPtzPanel = !_showPtzPanel;
+                              if (_showPtzPanel) {
+                                _showTalkPanel = false;
+                              }
+                            });
+                            if (_showPtzPanel) {
+                              _autoDetectPtzInversion(_selectedChannel);
+                            } else {
+                              _stopPtzCommand();
+                            }
+                          },
+                        ),
+                        _buildCenterAction(
+                          icon: Icons.tune_outlined,
+                          label: 'Config NVR',
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => NvrSettingsScreen(
+                                  device: _device,
+                                  repository: widget.repository,
+                                  initialChannelIndex: _selectedChannel,
+                                ),
+                              ),
+                            ).then((_) => _initSessionAndChannels());
+                          },
+                        ),
+                        _buildCenterAction(
+                          icon: Icons.sync_rounded,
+                          label: 'Reconectar',
+                          onTap: () => _openChannelStream(
+                            _selectedChannel,
+                            activeQuality,
+                          ),
+                        ),
+                      ],
                     ),
-                    _buildCenterAction(
-                      icon: Icons.sync_rounded,
-                      label: 'Reconectar',
-                      onTap: () => _openChannelStream(
-                        _selectedChannel,
-                        activeQuality,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
               const Divider(height: 1),
@@ -1076,13 +1309,17 @@ class _MonitorScreenState extends State<MonitorScreen> {
               Expanded(
                 child: _showPtzPanel
                     ? _buildPtzConsole()
-                    : _buildMonitorFunctionGrid(channels),
+                    : (_showTalkPanel
+                        ? _buildTalkIntercomConsole()
+                        : _buildMonitorFunctionGrid(channels)),
               ),
             ],
           );
         },
       ),
-    );
+    ),
+  ),
+);
   }
 
   Widget _buildVideoGrid(List<ChannelEntity> channels) {
@@ -1313,15 +1550,16 @@ class _MonitorScreenState extends State<MonitorScreen> {
       );
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: XmeyeColors.videoCellBg,
-        border: Border.all(
-          color: isSelected ? XmeyeColors.onlineBlue : Colors.black87,
-          width: isSelected ? 2.0 : 0.6,
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          color: XmeyeColors.videoCellBg,
+          border: Border.all(
+            color: isSelected ? XmeyeColors.onlineBlue : Colors.black87,
+            width: isSelected ? 2.0 : 0.6,
+          ),
         ),
-      ),
-      child: Stack(
+        child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
           SurveillanceZoomViewer(
@@ -1475,6 +1713,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
             ),
         ],
       ),
+    ),
     );
   }
 
@@ -1548,16 +1787,31 @@ class _MonitorScreenState extends State<MonitorScreen> {
               builder: (_) => PlaybackScreen(
                 device: _device,
                 initialChannelIndex: _selectedChannel,
+                repository: widget.repository,
               ),
             ),
           );
         },
       ),
       _MonitorFuncItem(
+        icon: _isTalkActive ? Icons.mic_rounded : Icons.record_voice_over_outlined,
+        title: _isTalkActive ? 'Falando (Ativo)' : 'Intercom / Falar',
+        isSelected: _isTalkActive || _showTalkPanel,
+        onTap: () {
+          setState(() {
+            _showTalkPanel = true;
+            _showPtzPanel = false;
+          });
+        },
+      ),
+      _MonitorFuncItem(
         icon: Icons.gamepad_outlined,
         title: 'PTZ / Console',
         onTap: () {
-          setState(() => _showPtzPanel = true);
+          setState(() {
+            _showPtzPanel = true;
+            _showTalkPanel = false;
+          });
           _autoDetectPtzInversion(_selectedChannel);
         },
       ),
@@ -1565,11 +1819,6 @@ class _MonitorScreenState extends State<MonitorScreen> {
         icon: Icons.high_quality_outlined,
         title: 'Alternar HD / SD',
         onTap: _toggleSelectedQuality,
-      ),
-      _MonitorFuncItem(
-        icon: Icons.fullscreen_outlined,
-        title: 'Tela Cheia',
-        onTap: _toggleFullscreenMode,
       ),
     ];
 
@@ -1673,6 +1922,18 @@ class _MonitorScreenState extends State<MonitorScreen> {
     _scrollToSelectedChannel(safeChannel);
     if (_showPtzPanel) {
       _autoDetectPtzInversion(safeChannel);
+    }
+    if (_isTalkActive &&
+        _talkTargetMode == TalkTargetMode.ipcChannel &&
+        _talkService.activeChannel != safeChannel) {
+      final bool wasHandsFree = _isHandsFreeTalk;
+      unawaited(
+        _endTalkSession().then((_) {
+          if (mounted) {
+            _startTalkSession(handsFree: wasHandsFree);
+          }
+        }),
+      );
     }
   }
 
@@ -2398,15 +2659,20 @@ class _MonitorScreenState extends State<MonitorScreen> {
                         size: 9,
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        _gridCount == 1
-                            ? 'CH-${activeChannel.displayNumber} • ${_currentKbps.toStringAsFixed(1)} KB/s'
-                            : 'Pág ${_currentPage + 1}/$totalPages • $_gridCount Telas',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
+                      ValueListenableBuilder<double>(
+                        valueListenable: _kbpsNotifier,
+                        builder: (BuildContext context, double kbps, _) {
+                          return Text(
+                            _gridCount == 1
+                                ? 'CH-${activeChannel.displayNumber} • ${kbps.toStringAsFixed(1)} KB/s'
+                                : 'Pág ${_currentPage + 1}/$totalPages • $_gridCount Telas • ${kbps.toStringAsFixed(1)} KB/s',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -2476,7 +2742,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                         ),
                       ),
 
-                      // Áudio
+                       // Áudio
                       _buildFloatingActionButton(
                         tooltip: _isMuted ? 'Ativar Áudio' : 'Desativar Áudio',
                         isActive: !_isMuted,
@@ -2490,6 +2756,30 @@ class _MonitorScreenState extends State<MonitorScreen> {
                               : Icons.volume_up_outlined,
                           color: Colors.white,
                           size: 22,
+                        ),
+                      ),
+
+                      // Falar / Intercomunicador Bidirecional (Toque = Mãos Livres, Segurar = Push-to-Talk)
+                      GestureDetector(
+                        onLongPressStart: (_) {
+                          _resetOverlayTimer();
+                          _startTalkSession(handsFree: false);
+                        },
+                        onLongPressEnd: (_) => _stopPushToTalk(),
+                        onLongPressCancel: _stopPushToTalk,
+                        child: _buildFloatingActionButton(
+                          tooltip: _isTalkActive
+                              ? 'Encerrar Intercomunicador'
+                              : 'Falar na Câmera (Toque ou Segure)',
+                          isActive: _isTalkActive,
+                          onTap: _toggleHandsFreeTalk,
+                          child: Icon(
+                            _isTalkActive
+                                ? Icons.mic_rounded
+                                : Icons.mic_none_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
                         ),
                       ),
 
@@ -2547,6 +2837,53 @@ class _MonitorScreenState extends State<MonitorScreen> {
                 bottom: 0,
                 child: Center(
                   child: _buildFloatingPtzJoystick(),
+                ),
+              ),
+
+            // Top-Center: Indicador Flutuante de Transmissão de Voz (Intercom Ativo)
+            if (_isTalkActive || _isTalkConnecting)
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 12,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: GestureDetector(
+                    onTap: _endTalkSession,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: XmeyeColors.recordAlarm.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: const <BoxShadow>[
+                          BoxShadow(color: Colors.black54, blurRadius: 8),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const Icon(
+                            Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _isTalkConnecting
+                                ? 'Conectando Intercom CH-${activeChannel.displayNumber}...'
+                                : 'Transmitindo Voz CH-${activeChannel.displayNumber} (Toque p/ parar)',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
           ],
@@ -2692,6 +3029,347 @@ class _MonitorScreenState extends State<MonitorScreen> {
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildTalkIntercomConsole() {
+    final List<ChannelEntity> channels = _device.effectiveChannels;
+    final ChannelEntity currentChannel = _selectedChannel < channels.length
+        ? channels[_selectedChannel]
+        : ChannelEntity(
+            index: _selectedChannel,
+            name: 'Canal ${_selectedChannel + 1}',
+          );
+
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      _isTalkActive
+                          ? Icons.record_voice_over_rounded
+                          : Icons.mic_external_on_outlined,
+                      color: _isTalkActive
+                          ? XmeyeColors.recordAlarm
+                          : XmeyeColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Áudio Bidirecional (OPTalk) — ${currentChannel.codeLabel} (${currentChannel.name})',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() => _showTalkPanel = false);
+                  },
+                  icon: const Icon(Icons.close, size: 18),
+                  label: const Text('Voltar ao Menu'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // Seletor de Destino do Intercomunicador (Câmera IPC / Gravador NVR / Broadcast)
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              children: <Widget>[
+                ChoiceChip(
+                  avatar: const Icon(Icons.videocam_outlined, size: 16),
+                  label: Text('Câmera (${currentChannel.codeLabel})'),
+                  selected: _talkTargetMode == TalkTargetMode.ipcChannel,
+                  onSelected: (bool sel) async {
+                    if (!sel || _talkTargetMode == TalkTargetMode.ipcChannel) {
+                      return;
+                    }
+                    final bool wasActive = _isTalkActive;
+                    if (wasActive) {
+                      await _endTalkSession();
+                    }
+                    setState(() => _talkTargetMode = TalkTargetMode.ipcChannel);
+                    if (wasActive) {
+                      await _startTalkSession(handsFree: _isHandsFreeTalk);
+                    }
+                  },
+                ),
+                ChoiceChip(
+                  avatar: const Icon(Icons.dns_outlined, size: 16),
+                  label: const Text('Saída do NVR'),
+                  selected: _talkTargetMode == TalkTargetMode.nvrDevice,
+                  onSelected: (bool sel) async {
+                    if (!sel || _talkTargetMode == TalkTargetMode.nvrDevice) {
+                      return;
+                    }
+                    final bool wasActive = _isTalkActive;
+                    if (wasActive) {
+                      await _endTalkSession();
+                    }
+                    setState(() => _talkTargetMode = TalkTargetMode.nvrDevice);
+                    if (wasActive) {
+                      await _startTalkSession(handsFree: _isHandsFreeTalk);
+                    }
+                  },
+                ),
+                ChoiceChip(
+                  avatar: const Icon(Icons.campaign_outlined, size: 16),
+                  label: const Text('Broadcast (Todas)'),
+                  selected: _talkTargetMode == TalkTargetMode.broadcast,
+                  onSelected: (bool sel) async {
+                    if (!sel || _talkTargetMode == TalkTargetMode.broadcast) {
+                      return;
+                    }
+                    final bool wasActive = _isTalkActive;
+                    if (wasActive) {
+                      await _endTalkSession();
+                    }
+                    setState(() => _talkTargetMode = TalkTargetMode.broadcast);
+                    if (wasActive) {
+                      await _startTalkSession(handsFree: _isHandsFreeTalk);
+                    }
+                  },
+                ),
+              ],
+            ),
+            // Seletor rápido de câmera quando o destino é Câmera IPC
+            if (_talkTargetMode == TalkTargetMode.ipcChannel &&
+                channels.length > 1) ...<Widget>[
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 32,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: channels.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
+                  itemBuilder: (BuildContext context, int index) {
+                    final ChannelEntity ch = channels[index];
+                    final bool isSel = ch.index == _selectedChannel;
+                    return ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        '${ch.codeLabel}${ch.name.isNotEmpty ? " • ${ch.name}" : ""}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight:
+                              isSel ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
+                      selected: isSel,
+                      onSelected: (bool sel) {
+                        if (sel) {
+                          _selectChannel(ch.index);
+                        }
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+
+            // Botão Principal Push-to-Talk / Toque para Falar + Alternador Mãos Livres e Medidor de Nível de Voz
+            Wrap(
+              spacing: 20,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                // Botão circular interativo: Clique para ligar/desligar ou Segure para falar
+                Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (_) {
+                    if (_isTalkActive) {
+                      _talkPointerDownAt = null;
+                      _endTalkSession();
+                      return;
+                    }
+                    _talkPointerDownAt = DateTime.now();
+                    _startTalkSession(handsFree: false);
+                  },
+                  onPointerUp: (_) {
+                    final DateTime? downAt = _talkPointerDownAt;
+                    _talkPointerDownAt = null;
+                    if (downAt == null) {
+                      return;
+                    }
+                    final Duration held = DateTime.now().difference(downAt);
+                    if (held < const Duration(milliseconds: 400)) {
+                      // Clique rápido (< 400ms): ativa modo contínuo (Mãos Livres) igual ao XMEye Pro
+                      setState(() {
+                        _isHandsFreeTalk = true;
+                        _pendingPushToTalkRelease = false;
+                      });
+                    } else if (!_isHandsFreeTalk) {
+                      _stopPushToTalk();
+                    }
+                  },
+                  onPointerCancel: (_) {
+                    _talkPointerDownAt = null;
+                    if (!_isHandsFreeTalk) {
+                      _stopPushToTalk();
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 112,
+                    height: 112,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _isTalkActive
+                          ? XmeyeColors.recordAlarm
+                          : (_isTalkConnecting
+                              ? XmeyeColors.recordMotion
+                              : XmeyeColors.primary),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: (_isTalkActive
+                                  ? XmeyeColors.recordAlarm
+                                  : XmeyeColors.primary)
+                              .withValues(alpha: _isTalkActive ? 0.45 : 0.25),
+                          blurRadius: _isTalkActive ? 18 : 8,
+                          spreadRadius: _isTalkActive ? 3 : 0,
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Icon(
+                          _isTalkActive
+                              ? Icons.mic_rounded
+                              : Icons.mic_none_rounded,
+                          color: Colors.white,
+                          size: 38,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _isTalkConnecting
+                              ? 'Conectando...'
+                              : (_isTalkActive
+                                  ? 'Toque p/ Parar'
+                                  : 'Toque ou Segure'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Painel lateral de controle contínuo (Mãos Livres) + Medidor de Voz G.711A
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      ValueListenableBuilder<double>(
+                        valueListenable: _talkService.micLevelNotifier,
+                        builder: (BuildContext context, double level, _) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: <Widget>[
+                                  Text(
+                                    _isTalkActive
+                                        ? 'Transmitindo G.711A (8kHz Mono)'
+                                        : 'Pronto para falar na câmera',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: _isTalkActive
+                                          ? XmeyeColors.recordAlarm
+                                          : XmeyeColors.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${(level * 100).round()}%',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: XmeyeColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: LinearProgressIndicator(
+                                  value: _isTalkActive ? level.clamp(0.04, 1.0) : 0.0,
+                                  minHeight: 8,
+                                  backgroundColor: XmeyeColors.background,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    level > 0.7
+                                        ? XmeyeColors.recordAlarm
+                                        : XmeyeColors.onlineGreen,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed: _toggleHandsFreeTalk,
+                              icon: Icon(
+                                _isTalkActive && _isHandsFreeTalk
+                                    ? Icons.stop_circle_outlined
+                                    : Icons.headset_mic_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                _isTalkActive && _isHandsFreeTalk
+                                    ? 'Desligar Mãos Livres'
+                                    : 'Modo Mãos Livres (Contínuo)',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Dica: Você também pode segurar o botão "Falar" na barra rápida acima.',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: XmeyeColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 

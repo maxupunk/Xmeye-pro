@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xmeye_local_pro/data/network/dvrip_client.dart';
 import 'package:xmeye_local_pro/data/network/rtsp_url_builder.dart';
 import 'package:xmeye_local_pro/data/protocol/dvrip_packet.dart';
+import 'package:xmeye_local_pro/data/protocol/mpeg_ts_muxer.dart';
+import 'package:xmeye_local_pro/data/protocol/xiongmai_demuxer.dart';
 import 'package:xmeye_local_pro/data/repositories/local_device_repository.dart';
 import 'package:xmeye_local_pro/domain/entities/app_settings_entity.dart';
 import 'package:xmeye_local_pro/domain/entities/device_entity.dart';
@@ -516,6 +520,163 @@ void main() {
       await tester.pumpAndSettle();
       expect(reportedScale, closeTo(1.0, 0.02));
       expect(find.byIcon(Icons.zoom_in_rounded), findsNothing);
+    });
+
+    test('13. Preservação de configurações por canal (Lente Dupla e Inversão PTZ) em mergeRemoteChannels', () {
+      final DeviceEntity localDevice = DeviceEntity(
+        id: '10.0.0.10_34567',
+        name: 'NVR Escritório',
+        host: '10.0.0.10',
+        channelCount: 4,
+        channels: const <ChannelEntity>[
+          ChannelEntity(index: 0, name: 'Recepção'),
+          ChannelEntity(
+            index: 1,
+            name: 'Corredor Antigo',
+            isDualLens: true,
+            isPtzPanInverted: true,
+          ),
+          ChannelEntity(
+            index: 2,
+            name: 'Estacionamento',
+            isPtzTiltInverted: true,
+          ),
+          ChannelEntity(index: 3, name: 'Fundos'),
+        ],
+      );
+
+      // O NVR retorna novos nomes de canais sem saber das flags locais do app
+      final List<ChannelEntity> remoteFromNvr = const <ChannelEntity>[
+        ChannelEntity(index: 0, name: 'Recepção Principal'),
+        ChannelEntity(index: 1, name: 'Corredor Duplo Novo'),
+        ChannelEntity(index: 2, name: 'Estacionamento Externo'),
+        ChannelEntity(index: 3, name: 'Fundos'),
+      ];
+
+      final List<ChannelEntity> merged = localDevice.mergeRemoteChannels(
+        remoteFromNvr,
+        remoteChannelCount: 4,
+      );
+
+      expect(merged.length, 4);
+      expect(merged[0].name, 'Recepção Principal');
+      expect(merged[0].isDualLens, isFalse);
+
+      expect(merged[1].name, 'Corredor Duplo Novo');
+      expect(merged[1].isDualLens, isTrue, reason: 'Flag isDualLens deve ser preservada');
+      expect(merged[1].isPtzPanInverted, isTrue, reason: 'Flag isPtzPanInverted deve ser preservada');
+      expect(merged[1].isPtzTiltInverted, isFalse);
+
+      expect(merged[2].name, 'Estacionamento Externo');
+      expect(merged[2].isPtzTiltInverted, isTrue, reason: 'Flag isPtzTiltInverted deve ser preservada');
+    });
+
+    test('14. Desempenho O(1) em DvripStreamFramer e XiongmaiDemuxer para pacotes TCP fragmentados', () {
+      // 1. Testa XiongmaiDemuxer recebendo um quadro I-Frame fragmentado em fatias pequenas
+      final XiongmaiDemuxer demuxer = XiongmaiDemuxer();
+      final Uint8List nalPayload = Uint8List.fromList(<int>[
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1E,
+        0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21,
+        ...List<int>.generate(2048, (int i) => i & 0xFF),
+      ]);
+
+      // Cabeçalho proprietário Xiongmai I-Frame de 16 bytes (00 00 01 FC + meta + len LE)
+      final ByteData hdr = ByteData(16);
+      hdr.setUint8(0, 0x00);
+      hdr.setUint8(1, 0x00);
+      hdr.setUint8(2, 0x01);
+      hdr.setUint8(3, 0xFC);
+      hdr.setUint8(4, 0x02); // H.264
+      hdr.setUint8(5, 25);   // 25 FPS
+      hdr.setUint32(12, nalPayload.length, Endian.little);
+
+      final Uint8List fullXmFrame = Uint8List(16 + nalPayload.length);
+      fullXmFrame.setRange(0, 16, hdr.buffer.asUint8List());
+      fullXmFrame.setRange(16, fullXmFrame.length, nalPayload);
+
+      // Alimenta de 37 em 37 bytes para exercitar o fast-path de chunks incompletos
+      final List<XiongmaiFrame> extracted = <XiongmaiFrame>[];
+      for (int offset = 0; offset < fullXmFrame.length; offset += 37) {
+        final int end = (offset + 37 < fullXmFrame.length)
+            ? offset + 37
+            : fullXmFrame.length;
+        extracted.addAll(
+          demuxer.pushChunk(Uint8List.sublistView(fullXmFrame, offset, end)),
+        );
+      }
+
+      expect(extracted.length, 1);
+      expect(extracted.first.type, XiongmaiFrameType.videoIFrame);
+      expect(extracted.first.codec, 'h264');
+      expect(extracted.first.data.length, nalPayload.length);
+      expect(extracted.first.data, equals(nalPayload));
+
+      // 2. Testa DvripStreamFramer fragmentado
+      final DvripStreamFramer framer = DvripStreamFramer();
+      final Uint8List rawPacket = DvripPacket(
+        sessionId: 1,
+        sequence: 0,
+        messageId: 1412,
+        payload: fullXmFrame,
+      ).toBytes();
+      final List<DvripPacket> packets = <DvripPacket>[];
+      for (int offset = 0; offset < rawPacket.length; offset += 53) {
+        final int end = (offset + 53 < rawPacket.length)
+            ? offset + 53
+            : rawPacket.length;
+        packets.addAll(
+          framer.addChunk(Uint8List.sublistView(rawPacket, offset, end)),
+        );
+      }
+      expect(packets.length, 1);
+      expect(packets.first.messageId, 1412);
+      expect(packets.first.payload.length, fullXmFrame.length);
+    });
+
+    test('15. MpegTsMuxer: Alocação contígua única e tabelas PAT/PMT pré-calculadas', () {
+      final MpegTsMuxer muxer = MpegTsMuxer();
+      final Uint8List annexB = Uint8List.fromList(<int>[
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x1F,
+        0x00, 0x00, 0x00, 0x01, 0x68, 0xEB, 0xE3, 0xCB,
+        0x00, 0x00, 0x00, 0x01, 0x65,
+        ...List<int>.generate(1500, (int i) => (i * 7) & 0xFF),
+      ]);
+
+      final Uint8List patBytes = muxer.generatePat();
+      final Uint8List pmtBytes = muxer.generatePmt();
+      expect(patBytes.length, 188);
+      expect(pmtBytes.length, 188);
+      expect(patBytes[0], 0x47);
+      expect(pmtBytes[0], 0x47);
+
+      final Uint8List tsBytes = muxer.muxFrame(
+        annexB,
+        isIFrame: true,
+      );
+
+      // Todo stream MPEG-TS deve ser múltiplo exato de 188 bytes e iniciar cada pacote com 0x47
+      expect(tsBytes.length % 188, 0);
+      final int packetCount = tsBytes.length ~/ 188;
+      expect(packetCount, greaterThanOrEqualTo(8));
+      for (int p = 0; p < packetCount; p++) {
+        expect(
+          tsBytes[p * 188],
+          0x47,
+          reason: 'Pacote TS #$p deve iniciar com sync byte 0x47',
+        );
+      }
+    });
+
+    test('16. Protocolo DVRIP: DvripClient.isAcceptableCommandRet aceita Ret 100 e transição 205', () {
+      expect(DvripClient.isAcceptableCommandRet(100), isTrue);
+      expect(DvripClient.isAcceptableCommandRet(205), isTrue);
+      expect(DvripClient.isAcceptableCommandRet('100'), isTrue);
+      expect(DvripClient.isAcceptableCommandRet('205'), isTrue);
+      expect(DvripClient.isAcceptableCommandRet('0x64'), isTrue);
+      expect(DvripClient.isAcceptableCommandRet('0xcd'), isTrue);
+      expect(DvripClient.isAcceptableCommandRet(101), isFalse);
+      expect(DvripClient.isAcceptableCommandRet(400), isFalse);
+      expect(DvripClient.isAcceptableCommandRet(null), isFalse);
     });
   });
 }

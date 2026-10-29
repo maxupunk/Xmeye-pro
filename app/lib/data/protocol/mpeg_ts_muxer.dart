@@ -3,6 +3,9 @@ import 'dart:typed_data';
 /// Muxer MPEG-TS (Transport Stream - ISO/IEC 13818-1) ultraleve de baixíssima latência em puro Dart.
 /// Empacota quadros brutos de vídeo H.264 (tipo 0x1B) e H.265/HEVC (tipo 0x24)
 /// em pacotes padronizados de 188 bytes compatíveis com o demuxer nativo `mpegts` do libmpv/FFmpeg.
+///
+/// Otimizado com alocação contígua única por quadro (`setRange` nativo) e tabelas
+/// PAT/PMT pré-calculadas para suportar 4, 9 ou 16 câmeras simultâneas com mínimo uso de CPU.
 class MpegTsMuxer {
   final bool isHevc;
   int _patCc = 0;
@@ -10,10 +13,13 @@ class MpegTsMuxer {
   int _videoCc = 0;
   int _pts90khz = 90000; // Inicia em 1 segundo (clock de 90 kHz)
 
+  static final Uint8List _cachedPatPayload = _buildPatPayload();
+  static final Uint8List _cachedPmtH264Payload = _buildPmtPayload(isHevc: false);
+  static final Uint8List _cachedPmtHevcPayload = _buildPmtPayload(isHevc: true);
+
   MpegTsMuxer({this.isHevc = false});
 
-  /// Gera a tabela PAT (Program Association Table) - PID 0x0000.
-  Uint8List generatePat() {
+  static Uint8List _buildPatPayload() {
     final Uint8List section = Uint8List(16);
     final ByteData view = ByteData.sublistView(section);
     section[0] = 0x00; // table_id = PAT
@@ -30,19 +36,10 @@ class MpegTsMuxer {
     final Uint8List payload = Uint8List(17);
     payload[0] = 0x00; // pointer field
     payload.setRange(1, 17, section);
-
-    final Uint8List pkt = _createTsPacket(
-      pid: 0x0000,
-      payload: payload,
-      isStart: true,
-      continuityCounter: _patCc,
-    );
-    _patCc = (_patCc + 1) & 0x0F;
-    return pkt;
+    return payload;
   }
 
-  /// Gera a tabela PMT (Program Map Table) - PID 0x1000.
-  Uint8List generatePmt() {
+  static Uint8List _buildPmtPayload({required bool isHevc}) {
     final int streamType = isHevc ? 0x24 : 0x1B; // 0x1B = H.264, 0x24 = HEVC
     final Uint8List section = Uint8List(21);
     final ByteData view = ByteData.sublistView(section);
@@ -63,10 +60,26 @@ class MpegTsMuxer {
     final Uint8List payload = Uint8List(22);
     payload[0] = 0x00; // pointer field
     payload.setRange(1, 22, section);
+    return payload;
+  }
 
+  /// Gera a tabela PAT (Program Association Table) - PID 0x0000.
+  Uint8List generatePat() {
+    final Uint8List pkt = _createTsPacket(
+      pid: 0x0000,
+      payload: _cachedPatPayload,
+      isStart: true,
+      continuityCounter: _patCc,
+    );
+    _patCc = (_patCc + 1) & 0x0F;
+    return pkt;
+  }
+
+  /// Gera a tabela PMT (Program Map Table) - PID 0x1000.
+  Uint8List generatePmt() {
     final Uint8List pkt = _createTsPacket(
       pid: 0x1000,
-      payload: payload,
+      payload: isHevc ? _cachedPmtHevcPayload : _cachedPmtH264Payload,
       isStart: true,
       continuityCounter: _pmtCc,
     );
@@ -74,7 +87,7 @@ class MpegTsMuxer {
     return pkt;
   }
 
-  /// Empacota um quadro Annex-B em pacotes TS de 188 bytes.
+  /// Empacota um quadro Annex-B em pacotes TS de 188 bytes usando um único buffer contíguo.
   /// Se [pts] for especificado, utiliza o PTS no clock de 90 kHz.
   /// Se [isIFrame] for verdadeiro, inclui o campo de adaptação com PCR no primeiro pacote TS.
   Uint8List muxFrame(
@@ -112,45 +125,93 @@ class MpegTsMuxer {
     pesHeader[12] = (ptsNorm >> 7) & 0xFF;
     pesHeader[13] = 0x01 | ((ptsNorm & 0x7F) << 1);
 
-    final int totalLen = pesHeader.length + annexBData.length;
-    final BytesBuilder builder = BytesBuilder(copy: false);
+    final int totalLen = 14 + annexBData.length;
+    final int firstPacketMax = isIFrame ? 176 : 184;
+    final int remainingAfterFirst = totalLen - firstPacketMax;
+    final int totalPackets = remainingAfterFirst <= 0
+        ? 1
+        : 1 + ((remainingAfterFirst + 183) ~/ 184);
 
-    int offset = 0;
-    bool isStart = true;
+    // Aloca todos os pacotes TS de 188 bytes de uma só vez (zero alocações intermediárias)
+    final Uint8List out = Uint8List(totalPackets * 188);
 
-    while (offset < totalLen) {
-      // Se for o primeiro pacote do quadro e isIFrame = true, reserva espaço para PCR (8 bytes)
-      final bool sendPcrOnThisPacket = isStart && isIFrame;
-      final int maxPayload = sendPcrOnThisPacket ? 176 : 184;
-
-      final int remaining = totalLen - offset;
+    int pesOffset = 0;
+    for (int pktIdx = 0; pktIdx < totalPackets; pktIdx++) {
+      final bool isStart = pktIdx == 0;
+      final bool sendPcr = isStart && isIFrame;
+      final int maxPayload = sendPcr ? 176 : 184;
+      final int remaining = totalLen - pesOffset;
       final int chunkSize = remaining > maxPayload ? maxPayload : remaining;
+      final int pktBase = pktIdx * 188;
 
-      final Uint8List chunk = Uint8List(chunkSize);
-      for (int i = 0; i < chunkSize; i++) {
-        final int currentIdx = offset + i;
-        if (currentIdx < pesHeader.length) {
-          chunk[i] = pesHeader[currentIdx];
+      out[pktBase] = 0x47; // Sync byte
+      out[pktBase + 1] = (isStart ? 0x40 : 0x00) | 0x01; // PID 0x0100 high byte
+      out[pktBase + 2] = 0x00; // PID 0x0100 low byte
+
+      int payloadOffset;
+      if (sendPcr) {
+        const int baseAdaptationLen = 7;
+        final int remainingForPad = 188 - 4 - 1 - baseAdaptationLen - chunkSize;
+        final int padLen = remainingForPad > 0 ? remainingForPad : 0;
+        final int totalAdaptationLen = baseAdaptationLen + padLen;
+
+        out[pktBase + 3] = 0x30 | (_videoCc & 0x0F);
+        out[pktBase + 4] = totalAdaptationLen & 0xFF;
+        out[pktBase + 5] = 0x10; // PCR_flag = 1
+
+        out[pktBase + 6] = (ptsNorm >> 25) & 0xFF;
+        out[pktBase + 7] = (ptsNorm >> 17) & 0xFF;
+        out[pktBase + 8] = (ptsNorm >> 9) & 0xFF;
+        out[pktBase + 9] = (ptsNorm >> 1) & 0xFF;
+        out[pktBase + 10] = ((ptsNorm & 0x01) << 7) | 0x7E;
+        out[pktBase + 11] = 0x00;
+
+        if (padLen > 0) {
+          out.fillRange(pktBase + 12, pktBase + 12 + padLen, 0xFF);
+        }
+        payloadOffset = pktBase + 5 + totalAdaptationLen;
+      } else {
+        final int padLen = 184 - chunkSize;
+        if (padLen == 0) {
+          out[pktBase + 3] = 0x10 | (_videoCc & 0x0F);
+          payloadOffset = pktBase + 4;
+        } else if (padLen == 1) {
+          out[pktBase + 3] = 0x30 | (_videoCc & 0x0F);
+          out[pktBase + 4] = 0x00;
+          payloadOffset = pktBase + 5;
         } else {
-          chunk[i] = annexBData[currentIdx - pesHeader.length];
+          out[pktBase + 3] = 0x30 | (_videoCc & 0x0F);
+          out[pktBase + 4] = (padLen - 1) & 0xFF;
+          out[pktBase + 5] = 0x00;
+          if (padLen > 2) {
+            out.fillRange(pktBase + 6, pktBase + 4 + padLen, 0xFF);
+          }
+          payloadOffset = pktBase + 4 + padLen;
         }
       }
 
-      final Uint8List pkt = _createTsPacket(
-        pid: 0x0100,
-        payload: chunk,
-        isStart: isStart,
-        continuityCounter: _videoCc,
-        pcr: sendPcrOnThisPacket ? ptsNorm : null,
-      );
-      _videoCc = (_videoCc + 1) & 0x0F;
-      builder.add(pkt);
+      // Copia PES header (se estiver no início) e fatia de annexBData com setRange (memcpy nativo)
+      int dstPos = payloadOffset;
+      int bytesLeft = chunkSize;
+      if (pesOffset < 14) {
+        final int headerBytes = (14 - pesOffset) < bytesLeft
+            ? (14 - pesOffset)
+            : bytesLeft;
+        out.setRange(dstPos, dstPos + headerBytes, pesHeader, pesOffset);
+        dstPos += headerBytes;
+        pesOffset += headerBytes;
+        bytesLeft -= headerBytes;
+      }
+      if (bytesLeft > 0) {
+        final int dataOffset = pesOffset - 14;
+        out.setRange(dstPos, dstPos + bytesLeft, annexBData, dataOffset);
+        pesOffset += bytesLeft;
+      }
 
-      offset += chunkSize;
-      isStart = false;
+      _videoCc = (_videoCc + 1) & 0x0F;
     }
 
-    return builder.takeBytes();
+    return out;
   }
 
   /// Constrói um pacote de 188 bytes com adaptação e padding 0xFF se payload < 184 bytes (ou com PCR).

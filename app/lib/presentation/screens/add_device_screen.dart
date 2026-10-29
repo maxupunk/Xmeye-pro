@@ -4,6 +4,7 @@ import '../../core/theme/xmeye_theme.dart';
 import '../../core/utils/result.dart';
 import '../../data/network/dvrip_client.dart';
 import '../../data/network/lan_discovery_service.dart';
+import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
 
@@ -11,8 +12,13 @@ import '../../domain/repositories/i_device_repository.dart';
 /// e `AddDeviceBySearchActivity` (busca LAN UDP 34569).
 class AddDeviceScreen extends StatefulWidget {
   final DeviceEntity? existingDevice;
+  final IDeviceRepository? repository;
 
-  const AddDeviceScreen({super.key, this.existingDevice});
+  const AddDeviceScreen({
+    super.key,
+    this.existingDevice,
+    this.repository,
+  });
 
   @override
   State<AddDeviceScreen> createState() => _AddDeviceScreenState();
@@ -76,8 +82,13 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
       _statusMessage = null;
     });
 
+    final AppSettingsEntity? settings = await widget.repository?.loadSettings();
+    final Duration discoveryTimeout = Duration(
+      milliseconds: (settings?.lanDiscoveryTimeoutMs ?? 3000).clamp(1000, 15000),
+    );
+
     final Result<List<DiscoveredDevice>> res =
-        await _discoveryService.discoverDevices();
+        await _discoveryService.discoverDevices(timeout: discoveryTimeout);
 
     if (!mounted) {
       return;
@@ -127,7 +138,17 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
       _statusMessage = 'Autenticando no dispositivo via DVRIP ($host:$tcpPort)...';
     });
 
-    final DvripClient client = DvripClient(host: host, port: tcpPort);
+    final AppSettingsEntity? settings = await widget.repository?.loadSettings();
+    final DvripClient client = DvripClient(
+      host: host,
+      port: tcpPort,
+      timeout: Duration(
+        seconds: (settings?.dvripTimeoutSeconds ?? 5).clamp(2, 30),
+      ),
+      keepAliveInterval: Duration(
+        seconds: (settings?.keepAliveSeconds ?? 20).clamp(5, 120),
+      ),
+    );
     final Result<DvripSessionInfo> loginRes = await client.loginAndFetchInfo(
       username: user,
       password: pass,
@@ -140,6 +161,12 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
 
     if (loginRes is Success<DvripSessionInfo>) {
       final DvripSessionInfo info = loginRes.value;
+      final List<ChannelEntity> mergedChannels = widget.existingDevice != null
+          ? widget.existingDevice!.mergeRemoteChannels(
+              info.channels,
+              remoteChannelCount: info.channelCount,
+            )
+          : info.channels;
       final DeviceEntity resultDevice = DeviceEntity(
         id: widget.existingDevice?.id ??
             '${host}_$tcpPort',
@@ -149,10 +176,12 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
         rtspPort: rtspPort,
         username: user,
         password: pass,
-        serialNumber: info.serialNumber,
+        serialNumber: info.serialNumber.isNotEmpty
+            ? info.serialNumber
+            : (widget.existingDevice?.serialNumber ?? ''),
         deviceType: info.deviceType,
         channelCount: info.channelCount,
-        channels: info.channels,
+        channels: mergedChannels,
         isOnline: true,
       );
       Navigator.of(context).pop(resultDevice);

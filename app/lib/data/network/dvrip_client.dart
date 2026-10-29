@@ -14,6 +14,7 @@ class DvripClient {
   final String host;
   final int port;
   final Duration timeout;
+  final Duration keepAliveInterval;
 
   Socket? _socket;
   StreamSubscription<Uint8List>? _subscription;
@@ -30,6 +31,7 @@ class DvripClient {
     required this.host,
     this.port = 34567,
     this.timeout = const Duration(seconds: 6),
+    this.keepAliveInterval = const Duration(seconds: 12),
   });
 
   int get sessionId => _sessionId;
@@ -550,7 +552,7 @@ class DvripClient {
     }
     final Map<String, dynamic>? json =
         DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
-    if (json?['Ret'] != 100) {
+    if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('O NVR rejeitou a configuração de codificação (Ret=${json?['Ret']}).');
     }
 
@@ -569,6 +571,34 @@ class DvripClient {
 
     _rawConfigs[key] = merged;
     return const Success<void>(null);
+  }
+
+  /// Garante que `AudioEnable: true` esteja habilitado nos fluxos `MainFormat` e `ExtraFormat`
+  /// do canal informado para que o NVR envie os quadros `0xFA` G.711A no `OPMonitor`.
+  Future<Result<bool>> ensureChannelAudioEnabled(int channel) async {
+    try {
+      final Result<NvrChannelEncodeConfig> cfgRes =
+          await fetchChannelEncodeConfig(channel);
+      if (cfgRes is Failure<NvrChannelEncodeConfig>) {
+        return Failure<bool>(cfgRes.message, cfgRes.cause);
+      }
+      final NvrChannelEncodeConfig cfg = cfgRes.dataOrNull!;
+      if (cfg.mainFormat.audioEnable && cfg.extraFormat.audioEnable) {
+        return const Success<bool>(false);
+      }
+      final NvrChannelEncodeConfig updated = cfg.copyWith(
+        mainFormat: cfg.mainFormat.copyWith(audioEnable: true),
+        extraFormat: cfg.extraFormat.copyWith(audioEnable: true),
+      );
+      final Result<void> saveRes =
+          await saveChannelEncodeConfig(channel, updated);
+      if (saveRes is Failure<void>) {
+        return Failure<bool>(saveRes.message, saveRes.cause);
+      }
+      return const Success<bool>(true);
+    } catch (e) {
+      return Failure<bool>('Erro ao habilitar áudio do canal ${channel + 1}: $e', e);
+    }
   }
 
   /// Consulta configuração de detecção de movimento (`Detect.MotionDetect.[ch]`).
@@ -638,7 +668,7 @@ class DvripClient {
     }
     final Map<String, dynamic>? json =
         DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
-    if (json?['Ret'] != 100) {
+    if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('NVR recusou salvar MotionDetect (Ret=${json?['Ret']}).');
     }
 
@@ -702,7 +732,7 @@ class DvripClient {
     }
     final Map<String, dynamic>? json =
         DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
-    if (json?['Ret'] != 100) {
+    if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('NVR recusou salvar Record (Ret=${json?['Ret']}).');
     }
 
@@ -815,7 +845,7 @@ class DvripClient {
     }
     final Map<String, dynamic>? json =
         DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
-    if (json?['Ret'] != 100) {
+    if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('NVR recusou salvar rede (Ret=${json?['Ret']}).');
     }
     return const Success<void>(null);
@@ -870,7 +900,7 @@ class DvripClient {
     }
     final Map<String, dynamic>? json =
         DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
-    if (json?['Ret'] != 100) {
+    if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('NVR recusou ajuste de horário (Ret=${json?['Ret']}).');
     }
     return const Success<void>(null);
@@ -976,7 +1006,7 @@ class DvripClient {
     }
     final Map<String, dynamic>? json =
         DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
-    if (json?['Ret'] != 100) {
+    if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('NVR recusou salvar títulos dos canais (Ret=${json?['Ret']}).');
     }
     return const Success<void>(null);
@@ -1125,9 +1155,92 @@ class DvripClient {
     await sock.flush();
   }
 
+  /// Consulta em `ChannelSystemFunction` (`msg_id = 1362 -> 1363`) quais canais suportam
+  /// intercomunicação bidirecional direta com a câmera IPC (`SupportIPCTalk`).
+  Future<Result<Map<int, bool>>> fetchChannelIpcTalkSupport() async {
+    try {
+      final Result<DvripPacket> resp = await sendAndWait(
+        messageId: 1362,
+        expectedResponseIds: const <int>{1362, 1363},
+        body: <String, dynamic>{
+          'Name': 'ChannelSystemFunction',
+          'SessionID': sessionHex,
+        },
+      );
+      if (resp is Failure<DvripPacket>) {
+        return Failure<Map<int, bool>>(resp.message, resp.cause);
+      }
+      final Map<String, dynamic>? json =
+          DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+      final Object? fnObj = json?['ChannelSystemFunction'];
+      if (fnObj is! Map<String, dynamic>) {
+        return const Success<Map<int, bool>>(<int, bool>{});
+      }
+      final Object? rawList = fnObj['SupportIPCTalk'];
+      if (rawList is! List) {
+        return const Success<Map<int, bool>>(<int, bool>{});
+      }
+      final Map<int, bool> result = <int, bool>{};
+      for (int i = 0; i < rawList.length; i++) {
+        final Object? val = rawList[i];
+        result[i] = val == 1 || val == true || val == '1';
+      }
+      return Success<Map<int, bool>>(result);
+    } catch (e) {
+      return Failure<Map<int, bool>>(
+        'Falha ao consultar SupportIPCTalk: $e',
+        e,
+      );
+    }
+  }
+
+  /// Envia um pacote binário bruto (ex: `msg_id = 1432` `OPTalk` Audio Data) sem aguardar resposta.
+  Future<void> sendBinary({
+    required int messageId,
+    required Uint8List payload,
+    int version = 0,
+    int? sequenceOverride,
+    int totalPackets = 0,
+    int currentPacket = 0,
+  }) async {
+    final Socket? sock = _socket;
+    if (sock == null || !_isConnected) {
+      throw const SocketException('Socket fechado');
+    }
+    final int seq = sequenceOverride ?? _sequence++;
+    final DvripPacket packet = DvripPacket(
+      version: version,
+      sessionId: _sessionId,
+      sequence: seq,
+      totalPackets: totalPackets,
+      currentPacket: currentPacket,
+      messageId: messageId,
+      payload: payload,
+    );
+    sock.add(packet.toBytes());
+    await sock.flush();
+  }
+
+  /// Verifica se o código `Ret` do NVR indica sucesso (`100`) ou transição benigna (`205`).
+  /// Conforme especificação do protocolo DVRIP (Seção 2.2), `Ret = 205` em comandos pós-login
+  /// não deve lançar falha fatal nem encerrar a sessão. Suporta int, string decimal e hex.
+  static bool isAcceptableCommandRet(Object? ret) {
+    if (ret is int) {
+      return ret == 100 || ret == 205;
+    }
+    if (ret is String) {
+      final String trimmed = ret.trim().toLowerCase();
+      final int? parsed = trimmed.startsWith('0x')
+          ? int.tryParse(trimmed.substring(2), radix: 16)
+          : int.tryParse(trimmed);
+      return parsed == 100 || parsed == 205;
+    }
+    return false;
+  }
+
   void _startKeepAliveTimer() {
     _keepAliveTimer?.cancel();
-    _keepAliveTimer = Timer.periodic(const Duration(seconds: 12), (_) async {
+    _keepAliveTimer = Timer.periodic(keepAliveInterval, (_) async {
       if (!_isConnected || _socket == null) {
         return;
       }

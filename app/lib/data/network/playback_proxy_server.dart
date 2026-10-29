@@ -8,17 +8,35 @@ import '../protocol/dvrip_packet.dart';
 import '../protocol/mpeg_ts_muxer.dart';
 import '../protocol/xiongmai_demuxer.dart';
 import 'dvrip_client.dart';
+import 'native_audio_service.dart';
 
 /// Servidor HTTP local (`127.0.0.1:0`) que realiza o proxy e demuxing em tempo real
 /// do comando `OPPlayBack` (`msg_id = 1424/1420/1422`) do NVR para um fluxo
 /// H.264/H.265 Annex-B limpo consumido pelo `media_kit`.
+///
+/// Projetado com controle atômico de geração (`_sessionGeneration`) para que buscas
+/// rápidas consecutivas na linha do tempo nunca causem `HttpException: HttpServer is not bound to a socket`
+/// nem fechem acidentalmente a sessão substituta mais recente.
 class PlaybackProxyServer {
+  static const int _maxInitialGopBufferBytes = 4 * 1024 * 1024;
+
+  /// Código interno retornado quando uma requisição `startSegmentProxy` foi substituída
+  /// por outra busca mais recente do usuário antes de concluir.
+  static const String supersededErrorCode = '__PLAYBACK_SUPERSEDED__';
+
   HttpServer? _httpServer;
   DvripClient? _ctrlClient;
   DvripClient? _dataClient;
   StreamSubscription<DvripPacket>? _dataSub;
   final List<HttpResponse> _activeResponses = <HttpResponse>[];
-  Uint8List _initialBuffer = Uint8List(0);
+  final BytesBuilder _gopBuffer = BytesBuilder(copy: false);
+
+  int _sessionGeneration = 0;
+  bool isAudioEnabled = true;
+  int _audioFramesReceived = 0;
+
+  int get audioFramesReceived => _audioFramesReceived;
+  int get sessionGeneration => _sessionGeneration;
 
   /// Inicia um servidor local para reproduzir o segmento `segment` do `device`
   /// e retorna a URL HTTP local (`http://127.0.0.1:<port>/playback.ts`).
@@ -26,39 +44,69 @@ class PlaybackProxyServer {
     required DeviceEntity device,
     required RecordingSegment segment,
     DateTime? startFromTime,
+    Duration timeout = const Duration(seconds: 6),
+    Duration keepAliveInterval = const Duration(seconds: 12),
   }) async {
-    await stop();
+    final int myGen = ++_sessionGeneration;
+    await _closeActiveResources();
+    _audioFramesReceived = 0;
+
+    DvripClient? localCtrl;
+    DvripClient? localData;
+    StreamSubscription<DvripPacket>? localDataSub;
+    HttpServer? localServer;
+
+    Future<void> abortLocalOnly() async {
+      await localDataSub?.cancel();
+      try {
+        await localServer?.close(force: true);
+      } catch (_) {}
+      await localData?.close();
+      await localCtrl?.close();
+    }
 
     try {
       final DvripClient ctrl = DvripClient(
         host: device.host,
         port: device.tcpPort,
+        timeout: timeout,
+        keepAliveInterval: keepAliveInterval,
       );
+      localCtrl = ctrl;
+
       final Result<int> ctrlLogin = await ctrl.loginSessionOnly(
         username: device.username,
         password: device.password,
       );
+      if (_sessionGeneration != myGen) {
+        await abortLocalOnly();
+        return const Failure<String>(supersededErrorCode);
+      }
       if (ctrlLogin is Failure<int>) {
-        await ctrl.close();
+        await abortLocalOnly();
         return Failure<String>(ctrlLogin.message, ctrlLogin.cause);
       }
 
       final DvripClient data = DvripClient(
         host: device.host,
         port: device.tcpPort,
+        timeout: timeout,
+        keepAliveInterval: keepAliveInterval,
       );
+      localData = data;
+
       final Result<void> dataConn = await data.connect();
+      if (_sessionGeneration != myGen) {
+        await abortLocalOnly();
+        return const Failure<String>(supersededErrorCode);
+      }
       if (dataConn is Failure<void>) {
-        await ctrl.close();
-        await data.close();
+        await abortLocalOnly();
         return Failure<String>(dataConn.message, dataConn.cause);
       }
 
       // Usa o mesmo SessionID do socket de controle no Claim (1424)
       data.attachSession(ctrl.sessionId);
-
-      _ctrlClient = ctrl;
-      _dataClient = data;
 
       final DateTime effectiveStart = startFromTime != null &&
               startFromTime.isAfter(segment.beginTime) &&
@@ -92,8 +140,12 @@ class PlaybackProxyServer {
         expectedResponseIds: const <int>{1425},
         body: claimBody,
       );
+      if (_sessionGeneration != myGen) {
+        await abortLocalOnly();
+        return const Failure<String>(supersededErrorCode);
+      }
       if (claimResp is Failure<DvripPacket>) {
-        await stop();
+        await abortLocalOnly();
         return Failure<String>(claimResp.message, claimResp.cause);
       }
 
@@ -102,10 +154,13 @@ class PlaybackProxyServer {
       final Stopwatch playbackStopwatch = Stopwatch()..start();
       MpegTsMuxer? tsMuxer;
       int lastPts = 90000;
-      Uint8List? latestKeyframeTs;
+      bool hasSeenKeyframe = false;
 
-      _dataSub = data.packetStream.listen(
+      localDataSub = data.packetStream.listen(
         (DvripPacket pkt) {
+          if (_sessionGeneration != myGen) {
+            return;
+          }
           if (pkt.messageId == 1422) {
             final List<XiongmaiFrame> frames = demuxer.pushChunk(pkt.payload);
             if (frames.isEmpty) {
@@ -113,6 +168,15 @@ class PlaybackProxyServer {
             }
 
             for (final XiongmaiFrame frame in frames) {
+              if (frame.isAudio && frame.data.isNotEmpty) {
+                _audioFramesReceived++;
+                if (isAudioEnabled) {
+                  unawaited(
+                    NativeAudioService.instance.playXiongmaiFrame(frame),
+                  );
+                }
+                continue;
+              }
               if (!frame.isVideo || frame.data.isEmpty) {
                 continue;
               }
@@ -123,14 +187,16 @@ class PlaybackProxyServer {
                   : (frameData.length > 4 && frameData[3] == 0x01 ? 4 : 0);
               final int nalByte =
                   sc > 0 && frameData.length > sc ? frameData[sc] : 0;
-              final bool isIFrame = frame.type == XiongmaiFrameType.videoIFrame ||
-                  (sc > 0 &&
-                      (demuxer.detectedCodec == 'hevc'
-                          ? (((nalByte >> 1) & 0x3F) >= 16 &&
-                                  ((nalByte >> 1) & 0x3F) <= 21) ||
-                              (((nalByte >> 1) & 0x3F) >= 32 &&
-                                  ((nalByte >> 1) & 0x3F) <= 34)
-                          : (nalByte & 0x1F) == 7 || (nalByte & 0x1F) == 5));
+              final bool isIFrame =
+                  frame.type == XiongmaiFrameType.videoIFrame ||
+                      (sc > 0 &&
+                          (demuxer.detectedCodec == 'hevc'
+                              ? (((nalByte >> 1) & 0x3F) >= 16 &&
+                                      ((nalByte >> 1) & 0x3F) <= 21) ||
+                                  (((nalByte >> 1) & 0x3F) >= 32 &&
+                                      ((nalByte >> 1) & 0x3F) <= 34)
+                              : (nalByte & 0x1F) == 7 ||
+                                  (nalByte & 0x1F) == 5));
 
               if (tsMuxer == null) {
                 final bool isHevc = demuxer.detectedCodec == 'hevc';
@@ -157,17 +223,21 @@ class PlaybackProxyServer {
               final Uint8List tsPackets = frameTs.takeBytes();
 
               if (isIFrame) {
-                latestKeyframeTs = tsPackets;
+                hasSeenKeyframe = true;
+                _gopBuffer.clear();
+                _gopBuffer.add(tsPackets);
+              } else if (hasSeenKeyframe &&
+                  _activeResponses.isEmpty &&
+                  _gopBuffer.length + tsPackets.length <=
+                      _maxInitialGopBufferBytes) {
+                _gopBuffer.add(tsPackets);
               }
+
               if (!firstFrameCompleter.isCompleted) {
                 firstFrameCompleter.complete(demuxer.detectedCodec);
               }
 
-              if (_activeResponses.isEmpty) {
-                if (latestKeyframeTs != null) {
-                  _initialBuffer = latestKeyframeTs!;
-                }
-              } else {
+              if (_activeResponses.isNotEmpty) {
                 for (final HttpResponse resp
                     in List<HttpResponse>.from(_activeResponses)) {
                   try {
@@ -181,6 +251,9 @@ class PlaybackProxyServer {
           }
         },
         onDone: () {
+          if (_sessionGeneration != myGen) {
+            return;
+          }
           for (final HttpResponse resp
               in List<HttpResponse>.from(_activeResponses)) {
             try {
@@ -190,33 +263,6 @@ class PlaybackProxyServer {
           _activeResponses.clear();
         },
       );
-
-      final HttpServer server =
-          await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      _httpServer = server;
-
-      server.listen((HttpRequest request) {
-        request.response.bufferOutput = false;
-        request.response.headers.contentType =
-            ContentType('video', 'mp2t');
-
-        if (tsMuxer != null) {
-          try {
-            request.response.add(tsMuxer!.generatePat());
-            request.response.add(tsMuxer!.generatePmt());
-          } catch (_) {}
-        }
-
-        if (_initialBuffer.isNotEmpty) {
-          try {
-            request.response.add(_initialBuffer);
-          } catch (_) {}
-        }
-        _activeResponses.add(request.response);
-        request.response.done.whenComplete(() {
-          _activeResponses.remove(request.response);
-        });
-      });
 
       final Map<String, dynamic> startBody = <String, dynamic>{
         'Name': 'OPPlayBack',
@@ -237,16 +283,73 @@ class PlaybackProxyServer {
       };
 
       await ctrl.sendJson(messageId: 1420, body: startBody);
+      if (_sessionGeneration != myGen) {
+        await abortLocalOnly();
+        return const Failure<String>(supersededErrorCode);
+      }
 
       // Aguarda o primeiro quadro ou prossegue com timeout gracioso
       await firstFrameCompleter.future.timeout(
-        const Duration(seconds: 8),
+        const Duration(seconds: 6),
         onTimeout: () => 'h264',
       );
+      if (_sessionGeneration != myGen) {
+        await abortLocalOnly();
+        return const Failure<String>(supersededErrorCode);
+      }
 
-      return Success<String>('http://127.0.0.1:${server.port}/playback.ts');
+      // Faz o bind do HttpServer somente após confirmar que esta geração continua ativa,
+      // e captura a porta imediatamente para nunca lançar HttpException.
+      final HttpServer server =
+          await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      localServer = server;
+      final int boundPort = server.port;
+
+      if (_sessionGeneration != myGen) {
+        await abortLocalOnly();
+        return const Failure<String>(supersededErrorCode);
+      }
+
+      _ctrlClient = ctrl;
+      _dataClient = data;
+      _dataSub = localDataSub;
+      _httpServer = server;
+
+      server.listen((HttpRequest request) {
+        if (_sessionGeneration != myGen) {
+          try {
+            request.response.close();
+          } catch (_) {}
+          return;
+        }
+        request.response.bufferOutput = false;
+        request.response.headers.contentType = ContentType('video', 'mp2t');
+
+        if (tsMuxer != null) {
+          try {
+            request.response.add(tsMuxer!.generatePat());
+            request.response.add(tsMuxer!.generatePmt());
+          } catch (_) {}
+        }
+
+        if (_gopBuffer.isNotEmpty) {
+          try {
+            request.response.add(_gopBuffer.toBytes());
+          } catch (_) {}
+        }
+        _activeResponses.add(request.response);
+        request.response.done.whenComplete(() {
+          _activeResponses.remove(request.response);
+        });
+      });
+
+      return Success<String>('http://127.0.0.1:$boundPort/playback.ts');
     } catch (e) {
-      await stop();
+      await abortLocalOnly();
+      if (_sessionGeneration != myGen) {
+        return const Failure<String>(supersededErrorCode);
+      }
+      await _closeActiveResources();
       return Failure<String>(
         'Não foi possível iniciar o proxy local de reprodução: $e',
         e,
@@ -264,27 +367,43 @@ class PlaybackProxyServer {
   }
 
   Future<void> stop() async {
-    await _dataSub?.cancel();
+    _sessionGeneration++;
+    await _closeActiveResources();
+  }
+
+  Future<void> _closeActiveResources() async {
+    final StreamSubscription<DvripPacket>? sub = _dataSub;
     _dataSub = null;
-    for (final HttpResponse resp in List<HttpResponse>.from(_activeResponses)) {
+    await sub?.cancel();
+
+    _gopBuffer.clear();
+    final List<HttpResponse> responses =
+        List<HttpResponse>.from(_activeResponses);
+    _activeResponses.clear();
+    for (final HttpResponse resp in responses) {
       try {
         await resp.close();
       } catch (_) {}
     }
-    _activeResponses.clear();
-    try {
-      await _httpServer?.close(force: true);
-    } catch (_) {}
-    _httpServer = null;
 
-    // Notifica o NVR que o playback foi encerrado antes de fechar o socket TCP
-    if (_ctrlClient != null && _ctrlClient!.isConnected) {
+    final HttpServer? server = _httpServer;
+    _httpServer = null;
+    try {
+      await server?.close(force: true);
+    } catch (_) {}
+
+    final DvripClient? ctrl = _ctrlClient;
+    _ctrlClient = null;
+    final DvripClient? data = _dataClient;
+    _dataClient = null;
+
+    if (ctrl != null && ctrl.isConnected) {
       try {
-        await _ctrlClient!.sendJson(
+        await ctrl.sendJson(
           messageId: 1420,
           body: <String, dynamic>{
             'Name': 'OPPlayBack',
-            'SessionID': _ctrlClient!.sessionHex,
+            'SessionID': ctrl.sessionHex,
             'OPPlayBack': <String, dynamic>{
               'Action': 'Stop',
             },
@@ -293,10 +412,7 @@ class PlaybackProxyServer {
       } catch (_) {}
     }
 
-    await _dataClient?.close();
-    _dataClient = null;
-    await _ctrlClient?.close();
-    _ctrlClient = null;
+    await data?.close();
+    await ctrl?.close();
   }
 }
-

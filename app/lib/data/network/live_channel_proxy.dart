@@ -8,22 +8,29 @@ import '../protocol/dvrip_packet.dart';
 import '../protocol/mpeg_ts_muxer.dart';
 import '../protocol/xiongmai_demuxer.dart';
 import 'dvrip_client.dart';
+import 'native_audio_service.dart';
 
 /// Proxy local de vídeo ao vivo via protocolo nativo Xiongmai DVRIP `OPMonitor`
 /// (`msg_id = 1413` Claim + `msg_id = 1410` Start -> `msg_id = 1412` Media).
 /// Detecta automaticamente se o canal é H.264 (`0x02`) ou H.265/HEVC (`0x03`) no
 /// primeiro I-frame e entrega um stream Annex-B limpo em `http://127.0.0.1:<port>/live_ch<N>.ts`.
 class LiveChannelProxy {
+  static const int _maxInitialGopBufferBytes = 2 * 1024 * 1024;
+
   HttpServer? _httpServer;
   DvripClient? _ctrlClient;
   DvripClient? _dataClient;
   StreamSubscription<DvripPacket>? _dataSub;
   final List<HttpResponse> _activeResponses = <HttpResponse>[];
-  Uint8List _initialBuffer = Uint8List(0);
+  final BytesBuilder _gopBuffer = BytesBuilder(copy: false);
   int _bytesReceived = 0;
+  int _audioFramesReceived = 0;
   int _currentChannelIndex = 0;
+  String _currentStreamTypeStr = 'Extra1';
+  bool isAudioEnabled = false;
 
   int get bytesReceived => _bytesReceived;
+  int get audioFramesReceived => _audioFramesReceived;
 
   /// Inicia o stream `OPMonitor` na porta TCP 34567 para o canal `channelIndex`
   /// e retorna a URL HTTP local (`http://127.0.0.1:<port>/live_ch<N>.ts`).
@@ -31,15 +38,20 @@ class LiveChannelProxy {
     required DeviceEntity device,
     required int channelIndex,
     required StreamQuality quality,
+    Duration timeout = const Duration(seconds: 5),
+    Duration keepAliveInterval = const Duration(seconds: 12),
   }) async {
     await stop();
     _currentChannelIndex = channelIndex;
+    _currentStreamTypeStr = quality == StreamQuality.hdMain ? 'Main' : 'Extra1';
+    _audioFramesReceived = 0;
 
     try {
       final DvripClient ctrl = DvripClient(
         host: device.host,
         port: device.tcpPort,
-        timeout: const Duration(seconds: 5),
+        timeout: timeout,
+        keepAliveInterval: keepAliveInterval,
       );
       final Result<int> loginRes = await ctrl.loginSessionOnly(
         username: device.username,
@@ -53,7 +65,8 @@ class LiveChannelProxy {
       final DvripClient data = DvripClient(
         host: device.host,
         port: device.tcpPort,
-        timeout: const Duration(seconds: 5),
+        timeout: timeout,
+        keepAliveInterval: keepAliveInterval,
       );
       final Result<void> dataConn = await data.connect();
       if (dataConn is Failure<void>) {
@@ -68,12 +81,10 @@ class LiveChannelProxy {
       _ctrlClient = ctrl;
       _dataClient = data;
 
-      final String streamTypeStr =
-          quality == StreamQuality.hdMain ? 'Main' : 'Extra1';
       final Map<String, dynamic> monitorParam = <String, dynamic>{
         'Channel': channelIndex,
         'CombinMode': 'NONE',
-        'StreamType': streamTypeStr,
+        'StreamType': _currentStreamTypeStr,
         'TransMode': 'TCP',
       };
 
@@ -99,7 +110,7 @@ class LiveChannelProxy {
       final Stopwatch streamStopwatch = Stopwatch()..start();
       MpegTsMuxer? tsMuxer;
       int lastPts = 90000;
-      Uint8List? latestKeyframeTs;
+      bool hasSeenKeyframe = false;
 
       _dataSub = data.packetStream.listen(
         (DvripPacket pkt) {
@@ -113,6 +124,13 @@ class LiveChannelProxy {
           }
 
           for (final XiongmaiFrame frame in frames) {
+            if (frame.isAudio && frame.data.isNotEmpty) {
+              _audioFramesReceived++;
+              if (isAudioEnabled) {
+                unawaited(NativeAudioService.instance.playXiongmaiFrame(frame));
+              }
+              continue;
+            }
             if (!frame.isVideo || frame.data.isEmpty) {
               continue;
             }
@@ -157,17 +175,20 @@ class LiveChannelProxy {
             final Uint8List tsPackets = frameTs.takeBytes();
 
             if (isIFrame) {
-              latestKeyframeTs = tsPackets;
+              hasSeenKeyframe = true;
+              _gopBuffer.clear();
+              _gopBuffer.add(tsPackets);
               if (!firstVideoFrameCompleter.isCompleted) {
                 firstVideoFrameCompleter.complete(demuxer.detectedCodec);
               }
+            } else if (hasSeenKeyframe &&
+                _activeResponses.isEmpty &&
+                _gopBuffer.length + tsPackets.length <= _maxInitialGopBufferBytes) {
+              // Preserva os P-frames subsequentes do GOP atual enquanto o player conecta no HTTP
+              _gopBuffer.add(tsPackets);
             }
 
-            if (_activeResponses.isEmpty) {
-              if (latestKeyframeTs != null) {
-                _initialBuffer = latestKeyframeTs!;
-              }
-            } else {
+            if (_activeResponses.isNotEmpty) {
               for (final HttpResponse resp
                   in List<HttpResponse>.from(_activeResponses)) {
                 try {
@@ -225,9 +246,9 @@ class LiveChannelProxy {
           } catch (_) {}
         }
 
-        if (_initialBuffer.isNotEmpty) {
+        if (_gopBuffer.isNotEmpty) {
           try {
-            request.response.add(_initialBuffer);
+            request.response.add(_gopBuffer.toBytes());
           } catch (_) {}
         }
         _activeResponses.add(request.response);
@@ -253,6 +274,7 @@ class LiveChannelProxy {
   Future<void> stop() async {
     await _dataSub?.cancel();
     _dataSub = null;
+    _gopBuffer.clear();
     for (final HttpResponse resp in List<HttpResponse>.from(_activeResponses)) {
       try {
         await resp.close();
@@ -276,7 +298,7 @@ class LiveChannelProxy {
               'Action': 'Stop',
               'Parameter': <String, dynamic>{
                 'Channel': _currentChannelIndex,
-                'StreamType': 'Main',
+                'StreamType': _currentStreamTypeStr,
               },
             },
           },
