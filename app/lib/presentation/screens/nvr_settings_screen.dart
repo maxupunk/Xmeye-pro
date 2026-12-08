@@ -209,7 +209,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
   @override
   void initState() {
     super.initState();
-    _device = _device;
+    _device = widget.device;
     _selectedChannel = (widget.cameraChannel ?? 0).clamp(
       0,
       _device.channelCount > 0 ? _device.channelCount - 1 : 0,
@@ -488,28 +488,45 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       if (!_encodeConfigs.containsKey(channel)) {
         final Result<NvrChannelEncodeConfig> res =
             await _client.fetchChannelEncodeConfig(channel);
-        if (res is Success<NvrChannelEncodeConfig> && mounted) {
-          setState(() => _encodeConfigs[channel] = res.value);
-        }
+        if (!mounted) return;
+        setState(() {
+          if (res is Success<NvrChannelEncodeConfig>) {
+            _encodeConfigs[channel] = res.value;
+          } else {
+            _channelError ??= res.errorOrNull;
+          }
+        });
       }
 
       if (!_motionConfigs.containsKey(channel)) {
         final Result<NvrMotionDetectConfig> res =
             await _client.fetchMotionDetectConfig(channel);
-        if (res is Success<NvrMotionDetectConfig> && mounted) {
-          setState(() => _motionConfigs[channel] = res.value);
-        }
+        if (!mounted) return;
+        setState(() {
+          if (res is Success<NvrMotionDetectConfig>) {
+            _motionConfigs[channel] = res.value;
+          } else {
+            _channelError ??= res.errorOrNull;
+          }
+        });
       }
 
       if (!_recordConfigs.containsKey(channel)) {
         final Result<NvrRecordConfig> res =
             await _client.fetchRecordConfig(channel);
-        if (res is Success<NvrRecordConfig> && mounted) {
-          setState(() => _recordConfigs[channel] = res.value);
-        }
+        if (!mounted) return;
+        setState(() {
+          if (res is Success<NvrRecordConfig>) {
+            _recordConfigs[channel] = res.value;
+          } else {
+            _channelError ??= res.errorOrNull;
+          }
+        });
       }
     } catch (e) {
-      _channelError = 'Erro ao carregar canal ${channel + 1}: $e';
+      if (mounted) {
+        setState(() => _channelError = 'Erro ao carregar canal ${channel + 1}: $e');
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoadingChannel = false);

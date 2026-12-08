@@ -6,10 +6,12 @@ import 'package:media_kit/media_kit.dart';
 import 'core/theme/xmeye_theme.dart';
 import 'data/repositories/local_device_repository.dart';
 import 'presentation/screens/main_page_screen.dart';
+import 'presentation/widgets/build_error_fallback.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  BuildErrorFallback.install();
 
   final LocalDeviceRepository repository = LocalDeviceRepository();
   runApp(XmeyeLocalProApp(repository: repository));
