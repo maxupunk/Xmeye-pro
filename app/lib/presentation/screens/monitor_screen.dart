@@ -933,6 +933,16 @@ class _MonitorScreenState extends State<MonitorScreen> {
     super.dispose();
   }
 
+  /// Abre as configurações do próprio dispositivo e, ao voltar, reconecta
+  /// para refletir alterações (nomes de canais, fluxos etc.).
+  void _openDeviceSettings() {
+    NvrSettingsScreen.openDevice(
+      context,
+      device: _device,
+      repository: widget.repository,
+    ).then((_) => _initSessionAndChannels());
+  }
+
   @override
   Widget build(BuildContext context) {
     final Orientation orientation = MediaQuery.of(context).orientation;
@@ -1066,15 +1076,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   tooltip: _device.kind.settingsTitle,
                   icon: const Icon(Icons.tune),
                   onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => NvrSettingsScreen(
-                          device: _device,
-                          repository: widget.repository,
-                          initialChannelIndex: _selectedChannel,
-                        ),
-                      ),
-                    ).then((_) => _initSessionAndChannels());
+_openDeviceSettings();
                   },
                 ),
                 IconButton(
@@ -1280,15 +1282,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                           icon: Icons.tune_outlined,
                           label: _device.kind.settingsShortLabel,
                           onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => NvrSettingsScreen(
-                                  device: _device,
-                                  repository: widget.repository,
-                                  initialChannelIndex: _selectedChannel,
-                                ),
-                              ),
-                            ).then((_) => _initSessionAndChannels());
+_openDeviceSettings();
                           },
                         ),
                         _buildCenterAction(

@@ -69,6 +69,14 @@ Ao trabalhar neste repositório, atue estritamente como um **Engenheiro de Softw
 - O tempo exibido na tela de reprodução **DEVE ser o horário real do evento** gravado (ex: `2026-10-24 14:35:10`), correspondendo ao OSD da câmera, e **NÃO** a duração relativa do vídeo (`00:01 / 00:02`).
 - A linha do tempo possui 6 níveis de zoom (`24h`, `12h`, `4h`, `1h`, `30m`, `10m`) com cores por tipo de evento (azul = normal, laranja = movimento, vermelho = alarme).
 
+### 2.7 NVR × Câmera (`DeviceKind`) e Escopo das Configurações
+- O tipo é resolvido por `DeviceKind.resolve` (`domain/entities/device_kind.dart`): `IPC` → câmera; `DVR/HVR/XVR` → DVR; demais por quantidade de canais. Use `device.kind` e `formatChannelCount` para textos; **não escreva "NVR" fixo** na UI.
+- Antes do login, `ILanDiscoveryService.probeHost(ip)` identifica o tipo sem credenciais (unicast UDP 34569, encerra ao receber a resposta).
+- `NvrSettingsScreen` tem dois escopos: use `NvrSettingsScreen.openDevice(...)` (menu do aparelho) ou `NvrSettingsScreen.openCamera(..., channel:)` (câmera do canal: IP via `NetWork.RemoteDeviceV3`, fluxo, movimento, gravação). As abas vêm de `sectionsFor(...)`.
+- Usuários: `DvripUserService` + `DeviceUsersPanel` (validado em HVR real). Listar `Users` 1472/`Groups` 1474 e criar `User` 1482 usam o envelope `{Name, <Name>: data}`; **alterar 1484, excluir 1486 e trocar senha 1488 usam corpo plano** via `requestRawJson` (o envelope é recusado com Ret=101/106). Excluir uma conta com sessão aberta retorna Ret=104. Ao trocar a senha da própria conta, a credencial salva no app é atualizada.
+- Câmeras do NVR: em `NetWork.RemoteDeviceV3` o `Enable` do decodificador pode vir `false` com o canal funcionando (use o `Enable` do canal); `NetWork.RemoteDevice` (legado) traz valores de fábrica (`192.168.0.10`). `CameraVersionInfo.[ch]` pode retornar Ret=607 (sem suporte).
+- Novos comandos DVRIP devem usar `DvripClient.requestJson(...)` em um serviço próprio, em vez de crescer o `DvripClient`.
+
 ---
 
 ## 3. Comandos Essenciais para o Agente

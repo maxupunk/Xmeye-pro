@@ -38,8 +38,7 @@ class DvripClient {
   bool get isConnected => _isConnected;
   Stream<DvripPacket> get packetStream => _packetController.stream;
 
-  String get sessionHex =>
-      '0x${_sessionId.toRadixString(16).padLeft(8, '0')}';
+  String get sessionHex => '0x${_sessionId.toRadixString(16).padLeft(8, '0')}';
 
   /// Associa este socket de dados a um `SessionID` já autenticado no socket de controle
   /// (usado pelos comandos `OPMonitor` 1413 e `OPPlayBack` 1424).
@@ -104,8 +103,9 @@ class DvripClient {
       if (loginResp is Failure<DvripPacket>) {
         return Failure<int>(loginResp.message, loginResp.cause);
       }
-      final Map<String, dynamic>? json =
-          DvripCryptoUtils.tryParseJsonMap(loginResp.dataOrNull!.payload);
+      final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+        loginResp.dataOrNull!.payload,
+      );
       if (json == null) {
         return const Failure<int>('Resposta de login inválida do NVR.');
       }
@@ -150,8 +150,9 @@ class DvripClient {
         return Failure<DvripSessionInfo>(loginResp.message, loginResp.cause);
       }
 
-      final Map<String, dynamic>? json =
-          DvripCryptoUtils.tryParseJsonMap(loginResp.dataOrNull!.payload);
+      final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+        loginResp.dataOrNull!.payload,
+      );
       if (json == null) {
         return const Failure<DvripSessionInfo>(
           'Resposta de login inválida do NVR.',
@@ -165,8 +166,9 @@ class DvripClient {
 
       _sessionId =
           _parseHexInt(json['SessionID']) ?? loginResp.dataOrNull!.sessionId;
-      int channelNum =
-          json['ChannelNum'] is int ? json['ChannelNum'] as int : 0;
+      int channelNum = json['ChannelNum'] is int
+          ? json['ChannelNum'] as int
+          : 0;
       final String rawDeviceType =
           (json['DeviceType'] ?? json['DeviceType '] ?? 'NVR')
               .toString()
@@ -179,14 +181,12 @@ class DvripClient {
       final Result<DvripPacket> sysResp = await sendAndWait(
         messageId: 1020,
         expectedResponseIds: const <int>{1021},
-        body: <String, dynamic>{
-          'Name': 'SystemInfo',
-          'SessionID': sessionHex,
-        },
+        body: <String, dynamic>{'Name': 'SystemInfo', 'SessionID': sessionHex},
       );
       if (sysResp is Success<DvripPacket>) {
-        final Map<String, dynamic>? sysJson =
-            DvripCryptoUtils.tryParseJsonMap(sysResp.value.payload);
+        final Map<String, dynamic>? sysJson = DvripCryptoUtils.tryParseJsonMap(
+          sysResp.value.payload,
+        );
         final Object? sysInfoObj = sysJson?['SystemInfo'];
         if (sysInfoObj is Map<String, dynamic>) {
           if (sysInfoObj['SerialNo'] is String) {
@@ -207,8 +207,9 @@ class DvripClient {
       final int effectiveFallback = channelNum > 0 ? channelNum : 1;
 
       // Consulta ChannelTitle (1048 -> 1049)
-      final List<ChannelEntity> channels =
-          await _fetchChannelTitles(effectiveFallback);
+      final List<ChannelEntity> channels = await _fetchChannelTitles(
+        effectiveFallback,
+      );
 
       return Success<DvripSessionInfo>(
         DvripSessionInfo(
@@ -228,10 +229,12 @@ class DvripClient {
     return switch (ret) {
       201 => 'Acesso negado pelo NVR (Ret=201).',
       202 => 'Usuário já conectado no limite máximo (Ret=202).',
-      204 => 'Usuário não existe no NVR (Ret=204). Verifique o nome de usuário.',
+      204 =>
+        'Usuário não existe no NVR (Ret=204). Verifique o nome de usuário.',
       205 => 'Senha incorreta ou usuário inválido (Ret=205). Verifique as credenciais.',
       206 => 'Conta temporariamente bloqueada no NVR por tentativas inválidas (Ret=206).',
-      _ => 'Autenticação recusada pelo NVR (código Ret=$ret). Verifique usuário e senha.',
+      _ =>
+        'Autenticação recusada pelo NVR (código Ret=$ret). Verifique usuário e senha.',
     };
   }
 
@@ -239,15 +242,13 @@ class DvripClient {
     final Result<DvripPacket> titleResp = await sendAndWait(
       messageId: 1048,
       expectedResponseIds: const <int>{1049},
-      body: <String, dynamic>{
-        'Name': 'ChannelTitle',
-        'SessionID': sessionHex,
-      },
+      body: <String, dynamic>{'Name': 'ChannelTitle', 'SessionID': sessionHex},
     );
 
     if (titleResp is Success<DvripPacket>) {
-      final Map<String, dynamic>? json =
-          DvripCryptoUtils.tryParseJsonMap(titleResp.value.payload);
+      final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+        titleResp.value.payload,
+      );
       final Object? rawList = json?['ChannelTitle'];
       if (rawList is List && rawList.isNotEmpty) {
         final List<ChannelEntity> list = <ChannelEntity>[];
@@ -328,8 +329,9 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<Map<String, dynamic>>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     final Object? data = json?['Camera.Param.[$channel]'];
     if (data is Map<String, dynamic>) {
       return Success<Map<String, dynamic>>(data);
@@ -345,7 +347,9 @@ class DvripClient {
     required DateTime date,
   }) async {
     if (!_isConnected || _socket == null) {
-      return const Failure<List<RecordingSegment>>('Sessão DVRIP desconectada.');
+      return const Failure<List<RecordingSegment>>(
+        'Sessão DVRIP desconectada.',
+      );
     }
 
     final String dayStr =
@@ -377,8 +381,9 @@ class DvripClient {
       return Failure<List<RecordingSegment>>(resp.message, resp.cause);
     }
 
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (json == null) {
       return const Success<List<RecordingSegment>>(<RecordingSegment>[]);
     }
@@ -391,8 +396,9 @@ class DvripClient {
     final List<RecordingSegment> segments = <RecordingSegment>[];
     for (final Object? item in rawItems) {
       if (item is Map<String, dynamic>) {
-        final String fileName =
-            item['FileName'] is String ? item['FileName'] as String : '';
+        final String fileName = item['FileName'] is String
+            ? item['FileName'] as String
+            : '';
         final DateTime? begin = _tryParseDvrDate(item['BeginTime']);
         final DateTime? end = _tryParseDvrDate(item['EndTime']);
         final int lengthKb = _parseHexInt(item['FileLength']) ?? 0;
@@ -427,16 +433,14 @@ class DvripClient {
     final Result<DvripPacket> resp = await sendAndWait(
       messageId: 1020,
       expectedResponseIds: const <int>{1021},
-      body: <String, dynamic>{
-        'Name': 'SystemInfo',
-        'SessionID': sessionHex,
-      },
+      body: <String, dynamic>{'Name': 'SystemInfo', 'SessionID': sessionHex},
     );
     if (resp is Failure<DvripPacket>) {
       return Failure<NvrSystemInfo>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     final Object? sys = json?['SystemInfo'];
     if (sys is Map<String, dynamic>) {
       return Success<NvrSystemInfo>(NvrSystemInfo.fromJson(sys));
@@ -461,14 +465,12 @@ class DvripClient {
       final Result<DvripPacket> resp = await sendAndWait(
         messageId: 1042,
         expectedResponseIds: const <int>{1043},
-        body: <String, dynamic>{
-          'Name': key,
-          'SessionID': sessionHex,
-        },
+        body: <String, dynamic>{'Name': key, 'SessionID': sessionHex},
       );
       if (resp is Success<DvripPacket>) {
-        final Map<String, dynamic>? json =
-            DvripCryptoUtils.tryParseJsonMap(resp.value.payload);
+        final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+          resp.value.payload,
+        );
         if (json?['Ret'] == 100) {
           final Object? data = json?[key];
           if (data is List && data.isNotEmpty && data.first is Map) {
@@ -504,8 +506,9 @@ class DvripClient {
       },
     );
     if (smartResp is Success<DvripPacket>) {
-      final Map<String, dynamic>? smartJson =
-          DvripCryptoUtils.tryParseJsonMap(smartResp.value.payload);
+      final Map<String, dynamic>? smartJson = DvripCryptoUtils.tryParseJsonMap(
+        smartResp.value.payload,
+      );
       final Object? smartObj = smartJson?['AVEnc.SmartH264.[$channel]'];
       if (smartObj is Map && smartObj['SmartH264'] is bool) {
         isSmartH264 = smartObj['SmartH264'] as bool;
@@ -526,7 +529,8 @@ class DvripClient {
     int channel,
     NvrChannelEncodeConfig config,
   ) async {
-    final String key = _channelEncodeConfigKey[channel] ?? 'NetUse.DigitalEncode.[$channel]';
+    final String key =
+        _channelEncodeConfigKey[channel] ?? 'NetUse.DigitalEncode.[$channel]';
     final Map<String, dynamic> raw = _rawConfigs[key] ?? <String, dynamic>{};
     final Map<String, dynamic> updatedFormat = config.toJson();
 
@@ -534,8 +538,9 @@ class DvripClient {
     merged['MainFormat'] = updatedFormat['MainFormat'];
     merged['ExtraFormat'] = updatedFormat['ExtraFormat'];
 
-    final Object payloadToSend =
-        key.startsWith('NetUse.DigitalEncode') ? <Map<String, dynamic>>[merged] : merged;
+    final Object payloadToSend = key.startsWith('NetUse.DigitalEncode')
+        ? <Map<String, dynamic>>[merged]
+        : merged;
 
     final Result<DvripPacket> resp = await sendAndWait(
       messageId: 1040,
@@ -550,10 +555,13 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<void>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (!isAcceptableCommandRet(json?['Ret'])) {
-      return Failure<void>('O NVR rejeitou a configuração de codificação (Ret=${json?['Ret']}).');
+      return Failure<void>(
+        'O NVR rejeitou a configuração de codificação (Ret=${json?['Ret']}).',
+      );
     }
 
     // Salva SmartH264
@@ -590,14 +598,19 @@ class DvripClient {
         mainFormat: cfg.mainFormat.copyWith(audioEnable: true),
         extraFormat: cfg.extraFormat.copyWith(audioEnable: true),
       );
-      final Result<void> saveRes =
-          await saveChannelEncodeConfig(channel, updated);
+      final Result<void> saveRes = await saveChannelEncodeConfig(
+        channel,
+        updated,
+      );
       if (saveRes is Failure<void>) {
         return Failure<bool>(saveRes.message, saveRes.cause);
       }
       return const Success<bool>(true);
     } catch (e) {
-      return Failure<bool>('Erro ao habilitar áudio do canal ${channel + 1}: $e', e);
+      return Failure<bool>(
+        'Erro ao habilitar áudio do canal ${channel + 1}: $e',
+        e,
+      );
     }
   }
 
@@ -609,20 +622,20 @@ class DvripClient {
     final Result<DvripPacket> resp = await sendAndWait(
       messageId: 1042,
       expectedResponseIds: const <int>{1043},
-      body: <String, dynamic>{
-        'Name': key,
-        'SessionID': sessionHex,
-      },
+      body: <String, dynamic>{'Name': key, 'SessionID': sessionHex},
     );
 
     if (resp is Failure<DvripPacket>) {
       return Failure<NvrMotionDetectConfig>(resp.message, resp.cause);
     }
 
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (json?['Ret'] != 100) {
-      return Failure<NvrMotionDetectConfig>('Falha ao obter MotionDetect (Ret=${json?['Ret']}).');
+      return Failure<NvrMotionDetectConfig>(
+        'Falha ao obter MotionDetect (Ret=${json?['Ret']}).',
+      );
     }
 
     final Object? payload = json?[key];
@@ -645,8 +658,8 @@ class DvripClient {
     final Map<String, dynamic> raw = _rawConfigs[key] ?? <String, dynamic>{};
     final Map<String, dynamic> handler =
         raw['EventHandler'] is Map<String, dynamic>
-            ? (raw['EventHandler'] as Map<String, dynamic>)
-            : <String, dynamic>{};
+        ? (raw['EventHandler'] as Map<String, dynamic>)
+        : <String, dynamic>{};
 
     final Map<String, dynamic> updated = config.toJson(handler);
     if (raw['Region'] != null) {
@@ -666,10 +679,13 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<void>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (!isAcceptableCommandRet(json?['Ret'])) {
-      return Failure<void>('NVR recusou salvar MotionDetect (Ret=${json?['Ret']}).');
+      return Failure<void>(
+        'NVR recusou salvar MotionDetect (Ret=${json?['Ret']}).',
+      );
     }
 
     _rawConfigs[key] = updated;
@@ -682,19 +698,19 @@ class DvripClient {
     final Result<DvripPacket> resp = await sendAndWait(
       messageId: 1042,
       expectedResponseIds: const <int>{1043},
-      body: <String, dynamic>{
-        'Name': key,
-        'SessionID': sessionHex,
-      },
+      body: <String, dynamic>{'Name': key, 'SessionID': sessionHex},
     );
 
     if (resp is Failure<DvripPacket>) {
       return Failure<NvrRecordConfig>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (json?['Ret'] != 100) {
-      return Failure<NvrRecordConfig>('Falha ao obter Record (Ret=${json?['Ret']}).');
+      return Failure<NvrRecordConfig>(
+        'Falha ao obter Record (Ret=${json?['Ret']}).',
+      );
     }
 
     final Object? payload = json?[key];
@@ -730,8 +746,9 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<void>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('NVR recusou salvar Record (Ret=${json?['Ret']}).');
     }
@@ -745,24 +762,26 @@ class DvripClient {
     final Result<DvripPacket> resp = await sendAndWait(
       messageId: 1020,
       expectedResponseIds: const <int>{1021},
-      body: <String, dynamic>{
-        'Name': 'StorageInfo',
-        'SessionID': sessionHex,
-      },
+      body: <String, dynamic>{'Name': 'StorageInfo', 'SessionID': sessionHex},
     );
 
     if (resp is Failure<DvripPacket>) {
       return Failure<NvrStorageInfo>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (json?['Ret'] != 100) {
-      return Failure<NvrStorageInfo>('Falha ao obter StorageInfo (Ret=${json?['Ret']}).');
+      return Failure<NvrStorageInfo>(
+        'Falha ao obter StorageInfo (Ret=${json?['Ret']}).',
+      );
     }
 
     final Object? rawList = json?['StorageInfo'];
     if (rawList is! List) {
-      return const Success<NvrStorageInfo>(NvrStorageInfo(disks: <NvrPhysicalDisk>[]));
+      return const Success<NvrStorageInfo>(
+        NvrStorageInfo(disks: <NvrPhysicalDisk>[]),
+      );
     }
 
     return Success<NvrStorageInfo>(NvrStorageInfo.fromJson(rawList));
@@ -791,10 +810,13 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<void>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (json?['Ret'] != 100) {
-      return Failure<void>('NVR recusou formatar o disco (Ret=${json?['Ret']}).');
+      return Failure<void>(
+        'NVR recusou formatar o disco (Ret=${json?['Ret']}).',
+      );
     }
     return const Success<void>(null);
   }
@@ -813,10 +835,13 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<NvrNetworkConfig>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (json?['Ret'] != 100) {
-      return Failure<NvrNetworkConfig>('Falha ao obter rede (Ret=${json?['Ret']}).');
+      return Failure<NvrNetworkConfig>(
+        'Falha ao obter rede (Ret=${json?['Ret']}).',
+      );
     }
 
     final Object? data = json?['NetWork.NetCommon'];
@@ -843,8 +868,9 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<void>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (!isAcceptableCommandRet(json?['Ret'])) {
       return Failure<void>('NVR recusou salvar rede (Ret=${json?['Ret']}).');
     }
@@ -856,18 +882,18 @@ class DvripClient {
     final Result<DvripPacket> resp = await sendAndWait(
       messageId: 1452,
       expectedResponseIds: const <int>{1453},
-      body: <String, dynamic>{
-        'Name': 'OPTimeQuery',
-        'SessionID': sessionHex,
-      },
+      body: <String, dynamic>{'Name': 'OPTimeQuery', 'SessionID': sessionHex},
     );
 
     if (resp is Failure<DvripPacket>) {
       return Failure<String>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
-    final String timeStr = (json?['OPTimeQuery'] ?? json?['OPTimeSetting'])?.toString().trim() ?? '';
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
+    final String timeStr =
+        (json?['OPTimeQuery'] ?? json?['OPTimeSetting'])?.toString().trim() ??
+        '';
     if (timeStr.isNotEmpty) {
       return Success<String>(timeStr);
     }
@@ -898,10 +924,13 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<void>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (!isAcceptableCommandRet(json?['Ret'])) {
-      return Failure<void>('NVR recusou ajuste de horário (Ret=${json?['Ret']}).');
+      return Failure<void>(
+        'NVR recusou ajuste de horário (Ret=${json?['Ret']}).',
+      );
     }
     return const Success<void>(null);
   }
@@ -920,8 +949,9 @@ class DvripClient {
       },
     );
     if (gResp is Success<DvripPacket>) {
-      final Map<String, dynamic>? json =
-          DvripCryptoUtils.tryParseJsonMap(gResp.value.payload);
+      final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+        gResp.value.payload,
+      );
       if (json?['General.General'] is Map<String, dynamic>) {
         general = json!['General.General'] as Map<String, dynamic>;
       }
@@ -936,8 +966,9 @@ class DvripClient {
       },
     );
     if (lResp is Success<DvripPacket>) {
-      final Map<String, dynamic>? json =
-          DvripCryptoUtils.tryParseJsonMap(lResp.value.payload);
+      final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+        lResp.value.payload,
+      );
       if (json?['General.Location'] is Map<String, dynamic>) {
         location = json!['General.Location'] as Map<String, dynamic>;
       }
@@ -952,14 +983,16 @@ class DvripClient {
 
   /// Salva parâmetros gerais (`General.General` e `General.Location`).
   Future<Result<void>> saveGeneralConfig(NvrGeneralConfig config) async {
-    final Map<String, dynamic> general =
-        Map<String, dynamic>.from(_rawConfigs['General.General'] ?? <String, dynamic>{});
+    final Map<String, dynamic> general = Map<String, dynamic>.from(
+      _rawConfigs['General.General'] ?? <String, dynamic>{},
+    );
     general['MachineName'] = config.machineName;
     general['OverWrite'] = config.overwrite;
     general['AutoLogout'] = config.autoLogoutMinutes;
 
-    final Map<String, dynamic> location =
-        Map<String, dynamic>.from(_rawConfigs['General.Location'] ?? <String, dynamic>{});
+    final Map<String, dynamic> location = Map<String, dynamic>.from(
+      _rawConfigs['General.Location'] ?? <String, dynamic>{},
+    );
     location['VideoFormat'] = config.videoFormat;
     location['DateFormat'] = config.dateFormat;
     location['DateSeparator'] = config.dateSeparator;
@@ -1004,10 +1037,13 @@ class DvripClient {
     if (resp is Failure<DvripPacket>) {
       return Failure<void>(resp.message, resp.cause);
     }
-    final Map<String, dynamic>? json =
-        DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
     if (!isAcceptableCommandRet(json?['Ret'])) {
-      return Failure<void>('NVR recusou salvar títulos dos canais (Ret=${json?['Ret']}).');
+      return Failure<void>(
+        'NVR recusou salvar títulos dos canais (Ret=${json?['Ret']}).',
+      );
     }
     return const Success<void>(null);
   }
@@ -1052,9 +1088,7 @@ class DvripClient {
   /// não sofram sobreposição de pacotes nem concorrência de escuta.
   Future<T> _enqueueCommand<T>(Future<T> Function() task) {
     final Completer<T> completer = Completer<T>();
-    _commandQueue = _commandQueue
-        .catchError((_) {})
-        .then((_) async {
+    _commandQueue = _commandQueue.catchError((_) {}).then((_) async {
       try {
         final T res = await task();
         completer.complete(res);
@@ -1071,11 +1105,13 @@ class DvripClient {
     required Set<int> expectedResponseIds,
     required Map<String, dynamic> body,
   }) {
-    return _enqueueCommand(() => _executeSendAndWait(
-      messageId: messageId,
-      expectedResponseIds: expectedResponseIds,
-      body: body,
-    ));
+    return _enqueueCommand(
+      () => _executeSendAndWait(
+        messageId: messageId,
+        expectedResponseIds: expectedResponseIds,
+        body: body,
+      ),
+    );
   }
 
   Future<Result<DvripPacket>> _executeSendAndWait({
@@ -1135,6 +1171,70 @@ class DvripClient {
     }
   }
 
+  /// Envia um comando JSON genérico no formato `{Name, SessionID, <Name>: data}`
+  /// e devolve o corpo da resposta quando o `Ret` é aceitável (100/205).
+  ///
+  /// Centraliza o envio, o parse e a validação do código de retorno para que os
+  /// serviços especializados (usuários, câmeras remotas…) não repitam esse fluxo.
+  Future<Result<Map<String, dynamic>>> requestJson({
+    required int messageId,
+    required String name,
+    Object? data,
+    Set<int>? responseIds,
+  }) {
+    return requestRawJson(
+      messageId: messageId,
+      body: <String, dynamic>{'Name': name, name: ?data},
+      responseIds: responseIds,
+    );
+  }
+
+  /// Variante de [requestJson] para comandos de corpo plano (ex.: `ModifyUser`,
+  /// `DelUser`, `ModifyPassword`), cujo JSON não segue o envelope
+  /// `{Name, <Name>: data}`. O `SessionID` é incluído automaticamente.
+  Future<Result<Map<String, dynamic>>> requestRawJson({
+    required int messageId,
+    required Map<String, dynamic> body,
+    Set<int>? responseIds,
+  }) async {
+    final Result<DvripPacket> resp = await sendAndWait(
+      messageId: messageId,
+      expectedResponseIds: responseIds ?? <int>{messageId + 1},
+      body: <String, dynamic>{...body, 'SessionID': sessionHex},
+    );
+    if (resp is Failure<DvripPacket>) {
+      return Failure<Map<String, dynamic>>(resp.message, resp.cause);
+    }
+    final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+      resp.dataOrNull!.payload,
+    );
+    if (json == null) {
+      return Failure<Map<String, dynamic>>(
+        'Resposta inválida do dispositivo ao comando $messageId.',
+      );
+    }
+    if (!isAcceptableCommandRet(json['Ret'])) {
+      return Failure<Map<String, dynamic>>(describeCommandRet(json['Ret']));
+    }
+    return Success<Map<String, dynamic>>(json);
+  }
+
+  /// Traduz códigos `Ret` comuns do protocolo DVRIP em mensagens amigáveis.
+  static String describeCommandRet(Object? ret) {
+    final int? code = _parseHexInt(ret);
+    return switch (code) {
+      103 => 'Operação não permitida pelo dispositivo (Ret=103).',
+      104 => 'Este usuário está conectado ao dispositivo agora. Aguarde alguns segundos e tente novamente (Ret=104).',
+      105 => 'Sessão expirada. Reconecte ao dispositivo (Ret=105).',
+      106 => 'Usuário ou senha incorretos (Ret=106).',
+      107 =>
+        'O usuário conectado não tem permissão para esta operação (Ret=107).',
+      203 => 'Senha atual incorreta (Ret=203).',
+      null => 'O dispositivo não retornou um código de resposta válido.',
+      _ => 'O dispositivo recusou a operação (Ret=$code).',
+    };
+  }
+
   /// Envia um pacote JSON sem aguardar resposta.
   Future<void> sendJson({
     required int messageId,
@@ -1170,8 +1270,9 @@ class DvripClient {
       if (resp is Failure<DvripPacket>) {
         return Failure<Map<int, bool>>(resp.message, resp.cause);
       }
-      final Map<String, dynamic>? json =
-          DvripCryptoUtils.tryParseJsonMap(resp.dataOrNull!.payload);
+      final Map<String, dynamic>? json = DvripCryptoUtils.tryParseJsonMap(
+        resp.dataOrNull!.payload,
+      );
       final Object? fnObj = json?['ChannelSystemFunction'];
       if (fnObj is! Map<String, dynamic>) {
         return const Success<Map<int, bool>>(<int, bool>{});
@@ -1247,10 +1348,7 @@ class DvripClient {
       try {
         await sendJson(
           messageId: 1006,
-          body: <String, dynamic>{
-            'Name': 'KeepAlive',
-            'SessionID': sessionHex,
-          },
+          body: <String, dynamic>{'Name': 'KeepAlive', 'SessionID': sessionHex},
         );
       } catch (_) {}
     });

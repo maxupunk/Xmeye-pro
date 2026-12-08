@@ -20,10 +20,84 @@ class LanDiscoveryService implements ILanDiscoveryService {
   @override
   Future<Result<List<DiscoveredDevice>>> discoverDevices({
     Duration timeout = const Duration(milliseconds: 2200),
+  }) {
+    return _search(timeout: timeout);
+  }
+
+  /// Identifica um dispositivo específico sem credenciais: envia a requisição de
+  /// busca diretamente ao [host] e aguarda a resposta dele (encerra assim que
+  /// ela chega). Retorna `null` quando o host não responde (fora da LAN,
+  /// firmware sem suporte ou endereço inválido).
+  @override
+  Future<Result<DiscoveredDevice?>> probeHost(
+    String host, {
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final InternetAddress? target = await _resolveIpv4(host);
+    if (target == null) {
+      return const Success<DiscoveredDevice?>(null);
+    }
+    final Result<List<DiscoveredDevice>> res = await _search(
+      timeout: timeout,
+      unicastTarget: target,
+    );
+    return res.map((List<DiscoveredDevice> list) {
+      for (final DiscoveredDevice d in list) {
+        if (d.hostIp == target.address) {
+          return d;
+        }
+      }
+      return null;
+    });
+  }
+
+  static Future<InternetAddress?> _resolveIpv4(String host) async {
+    final String trimmed = host.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    final InternetAddress? literal = InternetAddress.tryParse(trimmed);
+    if (literal != null) {
+      return literal.type == InternetAddressType.IPv4 ? literal : null;
+    }
+    try {
+      final List<InternetAddress> found = await InternetAddress.lookup(
+        trimmed,
+        type: InternetAddressType.IPv4,
+      );
+      return found.isEmpty ? null : found.first;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Núcleo compartilhado da busca: em modo broadcast varre a sub-rede; com
+  /// [unicastTarget] consulta apenas aquele endereço e encerra ao recebê-lo.
+  Future<Result<List<DiscoveredDevice>>> _search({
+    required Duration timeout,
+    InternetAddress? unicastTarget,
   }) async {
     final List<RawDatagramSocket> sockets = <RawDatagramSocket>[];
     final Map<String, DiscoveredDevice> foundByIp =
         <String, DiscoveredDevice>{};
+    final Completer<void> targetFound = Completer<void>();
+
+    void onDatagram(Datagram dg) {
+      _processDatagram(dg, foundByIp);
+      if (unicastTarget != null &&
+          foundByIp.containsKey(unicastTarget.address) &&
+          !targetFound.isCompleted) {
+        targetFound.complete();
+      }
+    }
+
+    void sendRequest(RawDatagramSocket sock, Uint8List bytes, String broadcast) {
+      if (unicastTarget != null) {
+        sock.send(bytes, unicastTarget, discoveryPort);
+      } else {
+        sock.send(bytes, InternetAddress(broadcast), discoveryPort);
+      }
+    }
 
     try {
       final Uint8List requestBytes = DvripPacket(
@@ -48,14 +122,10 @@ class LanDiscoveryService implements ILanDiscoveryService {
           }
           Datagram? dg;
           while ((dg = listenerSock.receive()) != null) {
-            _processDatagram(dg!, foundByIp);
+            onDatagram(dg!);
           }
-        });
-        listenerSock.send(
-          requestBytes,
-          InternetAddress('255.255.255.255'),
-          discoveryPort,
-        );
+        }, onError: (_) {});
+        sendRequest(listenerSock, requestBytes, '255.255.255.255');
       } catch (_) {}
 
       // Também envia por cada interface IPv4 ativa para cobrir múltiplas NICs no Windows
@@ -84,29 +154,32 @@ class LanDiscoveryService implements ILanDiscoveryService {
                 }
                 Datagram? dg;
                 while ((dg = ifaceSock.receive()) != null) {
-                  _processDatagram(dg!, foundByIp);
+                  onDatagram(dg!);
                 }
-              });
+              }, onError: (_) {});
 
               final List<String> parts = addr.address.split('.');
-              if (parts.length == 4) {
-                ifaceSock.send(
-                  requestBytes,
-                  InternetAddress('${parts[0]}.${parts[1]}.${parts[2]}.255'),
-                  discoveryPort,
-                );
+              // No modo unicast apenas o socket principal envia: interfaces sem
+              // rota até o host gerariam erros de "rede inalcançável".
+              if (unicastTarget == null) {
+                if (parts.length == 4) {
+                  sendRequest(
+                    ifaceSock,
+                    requestBytes,
+                    '${parts[0]}.${parts[1]}.${parts[2]}.255',
+                  );
+                }
+                sendRequest(ifaceSock, requestBytes, '255.255.255.255');
               }
-              ifaceSock.send(
-                requestBytes,
-                InternetAddress('255.255.255.255'),
-                discoveryPort,
-              );
             } catch (_) {}
           }
         }
       } catch (_) {}
 
-      await Future<void>.delayed(timeout);
+      await Future.any<void>(<Future<void>>[
+        Future<void>.delayed(timeout),
+        targetFound.future,
+      ]);
 
       final List<DiscoveredDevice> sorted = foundByIp.values.toList()
         ..sort((DiscoveredDevice a, DiscoveredDevice b) {

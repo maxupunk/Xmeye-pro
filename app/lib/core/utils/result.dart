@@ -14,6 +14,12 @@ sealed class Result<T> {
     Success<T>() => null,
     Failure<T>(message: final m) => m,
   };
+
+  /// Transforma o valor de sucesso preservando a falha original.
+  Result<R> map<R>(R Function(T value) transform) => switch (this) {
+    Success<T>(value: final v) => Success<R>(transform(v)),
+    Failure<T>(message: final m, cause: final c) => Failure<R>(m, c),
+  };
 }
 
 final class Success<T> extends Result<T> {

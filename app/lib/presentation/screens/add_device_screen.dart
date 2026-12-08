@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/xmeye_theme.dart';
@@ -7,6 +9,10 @@ import '../../data/network/lan_discovery_service.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
+import '../widgets/device_kind_icon.dart';
+
+/// Estado da identificação automática do tipo de dispositivo pelo IP digitado.
+enum _DetectionStatus { idle, probing, found, notFound }
 
 /// Tela de adição/edição de dispositivo replicando `AddDeviceFragment` (`fragment_add_device.xml`)
 /// e `AddDeviceBySearchActivity` (busca LAN UDP 34569).
@@ -44,12 +50,18 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
   String? _statusMessage;
   List<DiscoveredDevice> _discoveredDevices = const <DiscoveredDevice>[];
 
+  static const String _defaultDeviceName = 'Dispositivo Local';
+  static const Duration _probeDebounce = Duration(milliseconds: 700);
+  Timer? _probeTimer;
+  _DetectionStatus _detectionStatus = _DetectionStatus.idle;
+  DiscoveredDevice? _detectedDevice;
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     final DeviceEntity? dev = widget.existingDevice;
-    _nameCtrl = TextEditingController(text: dev?.name ?? 'Dispositivo Local');
+    _nameCtrl = TextEditingController(text: dev?.name ?? _defaultDeviceName);
     _hostCtrl = TextEditingController(text: dev?.host ?? '');
     _tcpPortCtrl = TextEditingController(
       text: (dev?.tcpPort ?? 34567).toString(),
@@ -59,10 +71,15 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
     );
     _userCtrl = TextEditingController(text: dev?.username ?? 'admin');
     _passCtrl = TextEditingController(text: dev?.password ?? '');
+    _hostCtrl.addListener(_scheduleProbe);
+    if (_hostCtrl.text.trim().isNotEmpty) {
+      _scheduleProbe();
+    }
   }
 
   @override
   void dispose() {
+    _probeTimer?.cancel();
     _tabController.dispose();
     _nameCtrl.dispose();
     _hostCtrl.dispose();
@@ -103,17 +120,70 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
     });
   }
 
-  void _selectDiscovered(DiscoveredDevice d) {
+  /// Agenda (com debounce) a identificação do host digitado, para não disparar
+  /// uma consulta UDP a cada tecla.
+  void _scheduleProbe() {
+    _probeTimer?.cancel();
+    final String host = _hostCtrl.text.trim();
+    if (_detectedDevice?.hostIp == host &&
+        _detectionStatus == _DetectionStatus.found) {
+      return;
+    }
+    if (host.isEmpty) {
+      if (_detectionStatus != _DetectionStatus.idle) {
+        setState(() {
+          _detectionStatus = _DetectionStatus.idle;
+          _detectedDevice = null;
+        });
+      }
+      return;
+    }
+    _probeTimer = Timer(_probeDebounce, () => _probeHost(host));
+  }
+
+  Future<void> _probeHost(String host) async {
+    setState(() => _detectionStatus = _DetectionStatus.probing);
+    final Result<DiscoveredDevice?> res =
+        await _discoveryService.probeHost(host);
+    // Descarta respostas antigas caso o usuário tenha alterado o IP no meio.
+    if (!mounted || _hostCtrl.text.trim() != host) {
+      return;
+    }
+    final DiscoveredDevice? device = res.dataOrNull;
     setState(() {
+      _detectedDevice = device;
+      _detectionStatus =
+          device != null ? _DetectionStatus.found : _DetectionStatus.notFound;
+      if (device != null) {
+        _applyDiscoveredDefaults(device);
+      }
+    });
+  }
+
+  /// Preenche porta e nome sugerido sem sobrescrever o que o usuário digitou.
+  void _applyDiscoveredDefaults(DiscoveredDevice d) {
+    _tcpPortCtrl.text = d.tcpPort.toString();
+    final String currentName = _nameCtrl.text.trim();
+    if (currentName.isEmpty || currentName == _defaultDeviceName) {
       _nameCtrl.text = d.hostName;
+    }
+  }
+
+  void _selectDiscovered(DiscoveredDevice d) {
+    _probeTimer?.cancel();
+    setState(() {
+      // Define o resultado antes do IP para que o listener não refaça a sondagem.
+      _detectedDevice = d;
+      _detectionStatus = _DetectionStatus.found;
       _hostCtrl.text = d.hostIp;
+      _nameCtrl.text = d.hostName;
       _tcpPortCtrl.text = d.tcpPort.toString();
       _tabController.animateTo(0);
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Dispositivo ${d.hostName} (${d.hostIp}) selecionado. Informe usuário/senha e clique em Confirmar.',
+          '${d.kind.label} ${d.hostName} (${d.hostIp}) selecionado. Informe usuário/senha e clique em Confirmar.',
         ),
         duration: const Duration(seconds: 3),
       ),
@@ -268,6 +338,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                               ? 'Informe o endereço IP'
                               : null,
                     ),
+                    _buildDetectionBanner(),
                     const SizedBox(height: 14),
                     Row(
                       children: <Widget>[
@@ -395,6 +466,96 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
     );
   }
 
+  /// Resumo "2 gravadores e 3 câmeras encontrados" da busca LAN.
+  String _lanSummary() {
+    if (_discoveredDevices.isEmpty) {
+      return 'Nenhum dispositivo encontrado na sub-rede local';
+    }
+    final int recorders =
+        _discoveredDevices.where((DiscoveredDevice d) => d.kind.isRecorder).length;
+    final int cameras = _discoveredDevices.length - recorders;
+    final List<String> parts = <String>[
+      if (recorders > 0) '$recorders ${recorders == 1 ? 'gravador' : 'gravadores'}',
+      if (cameras > 0) '$cameras ${cameras == 1 ? 'câmera' : 'câmeras'}',
+    ];
+    return 'Encontrados: ${parts.join(' e ')}';
+  }
+
+  /// Mostra, logo abaixo do campo de IP, o tipo identificado automaticamente.
+  Widget _buildDetectionBanner() {
+    final DiscoveredDevice? d = _detectedDevice;
+    final (IconData icon, Color color, Widget content) = switch (_detectionStatus) {
+      _DetectionStatus.idle => (Icons.info_outline, XmeyeColors.textSecondary, const SizedBox.shrink()),
+      _DetectionStatus.probing => (
+          Icons.radar,
+          XmeyeColors.primary,
+          const Text('Identificando o dispositivo na rede local...'),
+        ),
+      _DetectionStatus.found when d != null => (
+          d.kind.icon,
+          d.kind.accentColor,
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Text(
+                '${d.kind.label} identificado',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              DeviceKindBadge(kind: d.kind, channelCount: d.channelCount),
+              if (d.serialNumber.isNotEmpty)
+                Text(
+                  'SN ${d.serialNumber}',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+            ],
+          ),
+        ),
+      _ => (
+          Icons.help_outline,
+          XmeyeColors.textSecondary,
+          const Text(
+            'Não foi possível identificar pela rede local. '
+            'O tipo (NVR ou câmera) será detectado ao conectar.',
+          ),
+        ),
+    };
+    if (_detectionStatus == _DetectionStatus.idle) {
+      return const SizedBox(height: 0);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: <Widget>[
+            if (_detectionStatus == _DetectionStatus.probing)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Icon(icon, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DefaultTextStyle.merge(
+                style: TextStyle(fontSize: 12.5, color: color),
+                child: content,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildLanSearchTab() {
     return Column(
       children: <Widget>[
@@ -409,7 +570,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                 child: Text(
                   _isSearchingLan
                       ? 'Enviando broadcast UDP na porta 34569...'
-                      : 'Encontrados ${_discoveredDevices.length} dispositivos na sub-rede local',
+                      : _lanSummary(),
                   style: const TextStyle(fontWeight: FontWeight.w500),
                 ),
               ),
@@ -451,25 +612,36 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                   itemCount: _discoveredDevices.length,
                   itemBuilder: (BuildContext context, int index) {
                     final DiscoveredDevice d = _discoveredDevices[index];
-                    final bool isMultiChannel = d.channelCount > 1;
+                    final DeviceKind kind = d.kind;
                     return Card(
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: isMultiChannel
-                              ? XmeyeColors.primary
-                              : XmeyeColors.onlineBlue,
+                          backgroundColor: kind.accentColor,
                           foregroundColor: Colors.white,
-                          child: Icon(
-                            isMultiChannel ? Icons.dns : Icons.videocam,
-                          ),
+                          child: Icon(kind.icon),
                         ),
                         title: Text(
                           '${d.hostName} (${d.hostIp}:${d.tcpPort})',
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        subtitle: Text(
-                          'Canais: ${d.channelCount}  •  MAC: ${d.macAddress}  •  SN: ${d.serialNumber}',
-                          style: const TextStyle(fontSize: 12),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            const SizedBox(height: 4),
+                            DeviceKindBadge(
+                              kind: kind,
+                              channelCount: d.channelCount,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              <String>[
+                                if (d.macAddress.isNotEmpty) 'MAC: ${d.macAddress}',
+                                if (d.serialNumber.isNotEmpty)
+                                  'SN: ${d.serialNumber}',
+                              ].join('  •  '),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ],
                         ),
                         trailing: ElevatedButton(
                           onPressed: () => _selectDiscovered(d),

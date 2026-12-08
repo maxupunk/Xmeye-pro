@@ -264,23 +264,25 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     await _loadSavedDevices();
   }
 
-  void _openNvrSettings(
-    DeviceEntity device, {
-    int initialChannel = 0,
-    int initialTab = 0,
-  }) {
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute<void>(
-            builder: (_) => NvrSettingsScreen(
-              device: device,
-              repository: widget.repository,
-              initialChannelIndex: initialChannel,
-              initialTabIndex: initialTab,
-            ),
-          ),
-        )
-        .then((_) => _loadSavedDevices());
+  Future<void> _openDeviceSettings(DeviceEntity device) async {
+    await NvrSettingsScreen.openDevice(
+      context,
+      device: device,
+      repository: widget.repository,
+    );
+    await _loadSavedDevices();
+  }
+
+  /// Engrenagem do canal: configurações da câmera daquele canal (e não do
+  /// gravador inteiro).
+  Future<void> _openCameraSettings(DeviceEntity device, int channel) async {
+    await NvrSettingsScreen.openCamera(
+      context,
+      device: device,
+      repository: widget.repository,
+      channel: channel,
+    );
+    await _loadSavedDevices();
   }
 
   @override
@@ -596,7 +598,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     color: XmeyeColors.primary,
                     tooltip:
                         '${kind.settingsTitle} (Codificação, Disco, Movimento, Rede)',
-                    onTap: () => _openNvrSettings(device),
+                    onTap: () => _openDeviceSettings(device),
                   ),
                 ),
                 Expanded(
@@ -1077,7 +1079,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     ),
                   IconButton(
                     tooltip: showChannelInfo
-                        ? 'Configurar Canal (${ch.codeLabel})'
+                        ? 'Configurar Câmera do ${ch.codeLabel} (IP, fluxo, movimento)'
                         : 'Configurar Imagem / Codificação',
                     icon: const Icon(
                       Icons.settings_outlined,
@@ -1089,11 +1091,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                       minWidth: 28,
                       minHeight: 28,
                     ),
-                    onPressed: () => _openNvrSettings(
-                      device,
-                      initialChannel: ch.index,
-                      initialTab: 1,
-                    ),
+                    onPressed: () => _openCameraSettings(device, ch.index),
                   ),
                 ],
               ),

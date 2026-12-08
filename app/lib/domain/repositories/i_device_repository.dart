@@ -18,6 +18,13 @@ abstract interface class ILanDiscoveryService {
   Future<Result<List<DiscoveredDevice>>> discoverDevices({
     Duration timeout = const Duration(milliseconds: 2200),
   });
+
+  /// Identifica um único host (sem credenciais) para descobrir se é NVR, DVR
+  /// ou câmera antes do login. Retorna `null` quando o host não responde.
+  Future<Result<DiscoveredDevice?>> probeHost(
+    String host, {
+    Duration timeout = const Duration(milliseconds: 1500),
+  });
 }
 
 /// Resultado de login e inspeção inicial de um dispositivo DVRIP.

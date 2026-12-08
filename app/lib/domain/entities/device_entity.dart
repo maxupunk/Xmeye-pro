@@ -330,6 +330,11 @@ class DiscoveredDevice {
     required this.serialNumber,
     required this.channelCount,
   });
+
+  /// Categoria deduzida antes do login (a resposta de busca não traz o tipo
+  /// textual, apenas a quantidade de canais).
+  DeviceKind get kind =>
+      DeviceKind.resolve(deviceType: '', channelCount: channelCount);
 }
 
 /// Tipo de gravação de vídeo NVR compatível com Xiongmai NetSDK (`RecordInfo`).

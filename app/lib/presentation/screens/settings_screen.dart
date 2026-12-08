@@ -58,13 +58,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _openNvrSettings(DeviceEntity dev) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => NvrSettingsScreen(
-          device: dev,
-          repository: widget.repository,
-        ),
-      ),
+    NvrSettingsScreen.openDevice(
+      context,
+      device: dev,
+      repository: widget.repository,
     ).then((_) => _loadAll());
   }
 

@@ -5,25 +5,130 @@ import 'package:flutter/material.dart';
 import '../../core/theme/xmeye_theme.dart';
 import '../../core/utils/result.dart';
 import '../../data/network/dvrip_client.dart';
+import '../../data/network/dvrip_remote_channel_service.dart';
+import '../../data/network/dvrip_user_service.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/entities/nvr_config_entities.dart';
+import '../../domain/entities/remote_camera_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
+import '../widgets/settings/device_users_panel.dart';
+import '../widgets/settings/settings_section_card.dart';
 
-/// Tela completa de gerenciamento e configurações remotas do NVR / DVR / IPC via protocolo DVRIP.
-/// Baseado no menu de configurações oficial do XMeye Pro (`DevMenuSettingActivity`).
+/// Seções (abas) disponíveis nas configurações remotas.
+enum DeviceSettingsSection {
+  system(Icons.info_outline_rounded, 'Sistema'),
+  camera(Icons.videocam_outlined, 'Câmera'),
+  cameras(Icons.view_module_outlined, 'Câmeras'),
+  encode(Icons.video_settings_outlined, 'Fluxo de Vídeo'),
+  motion(Icons.motion_photos_on_outlined, 'Movimento'),
+  record(Icons.radio_button_checked_rounded, 'Gravação'),
+  storage(Icons.storage_rounded, 'Armazenamento'),
+  network(Icons.lan_outlined, 'Rede'),
+  time(Icons.schedule_rounded, 'Data & Hora'),
+  users(Icons.manage_accounts_outlined, 'Usuários');
+
+  final IconData icon;
+  final String label;
+  const DeviceSettingsSection(this.icon, this.label);
+
+  /// Seções que dependem do canal selecionado.
+  bool get isPerChannel => this == camera || this == encode || this == motion || this == record;
+}
+
+/// Tela de configurações remotas via DVRIP com dois escopos:
+///
+/// - **Dispositivo** ([cameraChannel] nulo): menu do próprio aparelho. Para
+///   gravadores (NVR/DVR) mostra Sistema, Câmeras, Armazenamento, Rede,
+///   Data & Hora e Usuários; para uma câmera IP avulsa mostra também
+///   Fluxo de Vídeo, Movimento e Gravação.
+/// - **Câmera do canal** ([cameraChannel] informado em um gravador): dados da
+///   câmera IP ligada ao canal (IP, porta, protocolo, firmware) e os
+///   parâmetros daquele canal (fluxo, movimento e gravação).
 class NvrSettingsScreen extends StatefulWidget {
   final DeviceEntity device;
   final IDeviceRepository repository;
-  final int initialTabIndex;
-  final int initialChannelIndex;
+  final DeviceSettingsSection? initialSection;
+  final int? cameraChannel;
 
   const NvrSettingsScreen({
     super.key,
     required this.device,
     required this.repository,
-    this.initialTabIndex = 0,
-    this.initialChannelIndex = 0,
+    this.initialSection,
+    this.cameraChannel,
   });
+
+  /// Abre o menu de configurações do próprio dispositivo.
+  static Future<void> openDevice(
+    BuildContext context, {
+    required DeviceEntity device,
+    required IDeviceRepository repository,
+    DeviceSettingsSection? initialSection,
+  }) {
+    return Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => NvrSettingsScreen(
+          device: device,
+          repository: repository,
+          initialSection: initialSection,
+        ),
+      ),
+    );
+  }
+
+  /// Abre as configurações da câmera de um canal: em gravadores, o escopo do
+  /// canal; em câmeras avulsas, o próprio dispositivo na aba de vídeo.
+  static Future<void> openCamera(
+    BuildContext context, {
+    required DeviceEntity device,
+    required IDeviceRepository repository,
+    required int channel,
+  }) {
+    return Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => device.kind.isRecorder
+            ? NvrSettingsScreen(
+                device: device,
+                repository: repository,
+                cameraChannel: channel,
+              )
+            : NvrSettingsScreen(
+                device: device,
+                repository: repository,
+                initialSection: DeviceSettingsSection.encode,
+              ),
+      ),
+    );
+  }
+
+  /// Seções exibidas conforme o tipo de dispositivo e o escopo.
+  static List<DeviceSettingsSection> sectionsFor(
+    DeviceEntity device, {
+    required bool isChannelScope,
+  }) {
+    if (isChannelScope) {
+      return const <DeviceSettingsSection>[
+        DeviceSettingsSection.camera,
+        DeviceSettingsSection.encode,
+        DeviceSettingsSection.motion,
+        DeviceSettingsSection.record,
+      ];
+    }
+    return <DeviceSettingsSection>[
+      DeviceSettingsSection.system,
+      if (device.kind.isRecorder)
+        DeviceSettingsSection.cameras
+      else ...<DeviceSettingsSection>[
+        DeviceSettingsSection.encode,
+        DeviceSettingsSection.motion,
+        DeviceSettingsSection.record,
+      ],
+      DeviceSettingsSection.storage,
+      DeviceSettingsSection.network,
+      DeviceSettingsSection.time,
+      DeviceSettingsSection.users,
+    ];
+  }
 
   @override
   State<NvrSettingsScreen> createState() => _NvrSettingsScreenState();
@@ -33,6 +138,23 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   late DvripClient _client;
+  late final DvripUserService _userService;
+  late final DvripRemoteChannelService _remoteChannelService;
+  late final List<DeviceSettingsSection> _sections;
+
+  /// Cópia local do dispositivo (pode mudar, ex.: troca da própria senha).
+  late DeviceEntity _device;
+
+  bool get _isChannelScope => widget.cameraChannel != null && _device.kind.isRecorder;
+
+  /// Nome do aparelho para textos ("NVR", "DVR" ou "câmera").
+  String get _deviceNoun => _device.kind.isRecorder ? _device.kind.label : 'câmera';
+
+  // Câmeras IP vinculadas aos canais do gravador e firmware de cada uma.
+  Map<int, RemoteCameraInfo> _remoteCameras = <int, RemoteCameraInfo>{};
+  bool _isLoadingRemoteCameras = false;
+  String? _remoteCamerasError;
+  final Map<int, RemoteCameraVersion> _cameraVersions = <int, RemoteCameraVersion>{};
 
   bool _isConnecting = true;
   bool _isConnected = false;
@@ -87,15 +209,23 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
   @override
   void initState() {
     super.initState();
-    _selectedChannel = widget.initialChannelIndex.clamp(
+    _device = _device;
+    _selectedChannel = (widget.cameraChannel ?? 0).clamp(
       0,
-      widget.device.channelCount > 0 ? widget.device.channelCount - 1 : 0,
+      _device.channelCount > 0 ? _device.channelCount - 1 : 0,
     );
+    _sections = NvrSettingsScreen.sectionsFor(
+      _device,
+      isChannelScope: _isChannelScope,
+    );
+    final int initialIndex = widget.initialSection == null
+        ? 0
+        : _sections.indexOf(widget.initialSection!);
 
     _tabController = TabController(
-      length: 8,
+      length: _sections.length,
       vsync: this,
-      initialIndex: widget.initialTabIndex.clamp(0, 7),
+      initialIndex: initialIndex < 0 ? 0 : initialIndex,
     );
 
     _hostNameController = TextEditingController();
@@ -106,10 +236,12 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     _httpPortController = TextEditingController();
 
     _client = DvripClient(
-      host: widget.device.host,
-      port: widget.device.tcpPort,
+      host: _device.host,
+      port: _device.tcpPort,
       timeout: const Duration(seconds: 6),
     );
+    _userService = DvripUserService(_client);
+    _remoteChannelService = DvripRemoteChannelService(_client);
 
     unawaited(_connectAndLoadAll());
   }
@@ -140,8 +272,8 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     try {
       final Result<DvripSessionInfo> loginRes =
           await _client.loginAndFetchInfo(
-        username: widget.device.username,
-        password: widget.device.password,
+        username: _device.username,
+        password: _device.password,
       );
 
       if (loginRes is Failure<DvripSessionInfo>) {
@@ -166,6 +298,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         _isConnected = true;
       });
 
+      if (_isChannelScope) {
+        // Escopo da câmera: apenas os dados do canal e da câmera vinculada.
+        await _reloadRemoteCameras();
+        await _loadChannelConfigs(_selectedChannel);
+        return;
+      }
+
       // 1. Informações básicas e relógio
       final Result<NvrSystemInfo> sysRes = await _client.fetchNvrSystemInfo();
       if (sysRes is Success<NvrSystemInfo> && mounted) {
@@ -188,14 +327,18 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       // 3. Rede IP
       await _reloadNetwork();
 
-      // 4. Parâmetros do canal selecionado
-      await _loadChannelConfigs(_selectedChannel);
+      // 4. Gravador: câmeras dos canais. Câmera avulsa: parâmetros do seu canal.
+      if (_device.kind.isRecorder) {
+        await _reloadRemoteCameras();
+      } else {
+        await _loadChannelConfigs(_selectedChannel);
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           _isConnecting = false;
           _isConnected = false;
-          _errorMessage = 'Erro ao comunicar com o NVR: $e';
+          _errorMessage = 'Erro ao comunicar com o dispositivo: $e';
         });
       }
     }
@@ -215,7 +358,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         _liveClockDateTime =
             _liveClockDateTime!.add(const Duration(seconds: 1));
         _deviceClockTime = _formatDateTime(_liveClockDateTime!);
-        if (_tabController.index == 6) {
+        if (_sections[_tabController.index] == DeviceSettingsSection.time) {
           setState(() {});
         }
       }
@@ -291,6 +434,35 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     }
   }
 
+  Future<void> _reloadRemoteCameras() async {
+    setState(() {
+      _isLoadingRemoteCameras = true;
+      _remoteCamerasError = null;
+    });
+    final Result<Map<int, RemoteCameraInfo>> res =
+        await _remoteChannelService.fetchAllRemoteCameras();
+    if (!mounted) return;
+    setState(() {
+      _isLoadingRemoteCameras = false;
+      if (res is Success<Map<int, RemoteCameraInfo>>) {
+        _remoteCameras = res.value;
+      } else {
+        _remoteCamerasError = res.errorOrNull;
+      }
+    });
+  }
+
+  Future<void> _loadCameraVersion(int channel) async {
+    if (_cameraVersions.containsKey(channel) || !_remoteCameras.containsKey(channel)) {
+      return;
+    }
+    final Result<RemoteCameraVersion> res =
+        await _remoteChannelService.fetchCameraVersion(channel);
+    if (mounted && res is Success<RemoteCameraVersion>) {
+      setState(() => _cameraVersions[channel] = res.value);
+    }
+  }
+
   void _initTitleControllers() {
     for (int i = 0; i < _channelTitles.length; i++) {
       if (!_titleControllers.containsKey(i)) {
@@ -309,6 +481,10 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     });
 
     try {
+      if (_isChannelScope) {
+        await _loadCameraVersion(channel);
+      }
+
       if (!_encodeConfigs.containsKey(channel)) {
         final Result<NvrChannelEncodeConfig> res =
             await _client.fetchChannelEncodeConfig(channel);
@@ -363,16 +539,16 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text('Configurações: ${widget.device.name}'),
+            Text(_appBarTitle),
             Text(
-              '${widget.device.host}:${widget.device.tcpPort} • DVRIP Local • ${widget.device.channelCount} Canais',
+              _appBarSubtitle,
               style: const TextStyle(fontSize: 12, color: XmeyeColors.textSecondary),
             ),
           ],
         ),
         actions: <Widget>[
           IconButton(
-            tooltip: 'Recarregar do NVR',
+            tooltip: 'Recarregar do dispositivo',
             icon: _isConnecting
                 ? const SizedBox(
                     width: 18,
@@ -391,20 +567,69 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
           indicatorColor: XmeyeColors.primary,
           labelColor: XmeyeColors.primary,
           unselectedLabelColor: XmeyeColors.textSecondary,
-          tabs: const <Widget>[
-            Tab(icon: Icon(Icons.info_outline_rounded, size: 20), text: 'Sistema & Info'),
-            Tab(icon: Icon(Icons.video_settings_outlined, size: 20), text: 'Codificação (Encode)'),
-            Tab(icon: Icon(Icons.motion_photos_on_outlined, size: 20), text: 'Detecção Movimento'),
-            Tab(icon: Icon(Icons.radio_button_checked_rounded, size: 20), text: 'Gravação (Record)'),
-            Tab(icon: Icon(Icons.storage_rounded, size: 20), text: 'Armazenamento & HD'),
-            Tab(icon: Icon(Icons.lan_outlined, size: 20), text: 'Rede IP'),
-            Tab(icon: Icon(Icons.schedule_rounded, size: 20), text: 'Data & Hora'),
-            Tab(icon: Icon(Icons.drive_file_rename_outline_rounded, size: 20), text: 'Títulos dos Canais'),
+          tabs: <Widget>[
+            for (final DeviceSettingsSection section in _sections)
+              Tab(icon: Icon(section.icon, size: 20), text: section.label),
           ],
         ),
       ),
       body: _buildBody(),
     );
+  }
+
+  /// Referências textuais ao canal: "do Canal 3" em gravadores, "da câmera"
+  /// quando o dispositivo é uma câmera avulsa (canal único).
+  String get _ofChannel =>
+      _device.isMultiChannel ? 'do Canal ${_selectedChannel + 1}' : 'da câmera';
+  String get _inChannel =>
+      _device.isMultiChannel ? 'no Canal ${_selectedChannel + 1}' : 'na câmera';
+  String get _channelSuffix =>
+      _device.isMultiChannel ? ' - Canal ${_selectedChannel + 1}' : '';
+
+  String get _channelLabel {
+    final String name = _selectedChannel < _channelTitles.length
+        ? _channelTitles[_selectedChannel]
+        : (_selectedChannel < _device.effectiveChannels.length
+            ? _device.effectiveChannels[_selectedChannel].name
+            : '');
+    final String code = 'CH-${(_selectedChannel + 1).toString().padLeft(2, '0')}';
+    return name.isEmpty ? code : '$code • $name';
+  }
+
+  String get _appBarTitle => _isChannelScope
+      ? 'Câmera $_channelLabel'
+      : 'Configurações: ${_device.name}';
+
+  String get _appBarSubtitle => _isChannelScope
+      ? 'No ${_device.kind.label} ${_device.name} (${_device.host})'
+      : <String>[
+          _device.kind.label,
+          '${_device.host}:${_device.tcpPort}',
+          if (_device.kind.isRecorder) formatChannelCount(_device.channelCount),
+        ].join(' • ');
+
+  Widget _buildSection(DeviceSettingsSection section) => switch (section) {
+        DeviceSettingsSection.system => _buildSystemTab(),
+        DeviceSettingsSection.camera => _buildCameraInfoTab(),
+        DeviceSettingsSection.cameras => _buildCamerasTab(),
+        DeviceSettingsSection.encode => _buildEncodeTab(),
+        DeviceSettingsSection.motion => _buildMotionTab(),
+        DeviceSettingsSection.record => _buildRecordTab(),
+        DeviceSettingsSection.storage => _buildStorageTab(),
+        DeviceSettingsSection.network => _buildNetworkTab(),
+        DeviceSettingsSection.time => _buildTimeTab(),
+        DeviceSettingsSection.users => DeviceUsersPanel(
+            service: _userService,
+            currentUsername: _device.username,
+            currentPassword: _device.password,
+            onOwnPasswordChanged: _persistOwnPassword,
+          ),
+      };
+
+  /// Atualiza a senha salva no app após o usuário trocar a da própria conta.
+  Future<void> _persistOwnPassword(String newPassword) async {
+    _device = _device.copyWith(password: newPassword);
+    await widget.repository.saveDevice(_device);
   }
 
   Widget _buildBody() {
@@ -416,7 +641,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
             CircularProgressIndicator(),
             SizedBox(height: 16),
             Text(
-              'Conectando ao NVR via DVRIP (Porta 34567)...',
+              'Conectando via DVRIP...',
               style: TextStyle(color: XmeyeColors.textSecondary),
             ),
           ],
@@ -434,12 +659,12 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
               const Icon(Icons.error_outline, size: 48, color: XmeyeColors.recordRed),
               const SizedBox(height: 16),
               const Text(
-                'Falha na Conexão com o Gravador',
+                'Falha na Conexão com o Dispositivo',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               Text(
-                _errorMessage ?? 'Não foi possível autenticar ou receber dados do NVR.',
+                _errorMessage ?? 'Não foi possível autenticar ou receber dados do dispositivo.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: XmeyeColors.textSecondary),
               ),
@@ -457,16 +682,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
 
     return TabBarView(
       controller: _tabController,
-      children: <Widget>[
-        _buildSystemTab(),
-        _buildEncodeTab(),
-        _buildMotionTab(),
-        _buildRecordTab(),
-        _buildStorageTab(),
-        _buildNetworkTab(),
-        _buildTimeTab(),
-        _buildChannelTitlesTab(),
-      ],
+      children: _sections.map(_buildSection).toList(),
     );
   }
 
@@ -500,7 +716,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                 ),
                 const Divider(height: 24),
                 _buildInfoRow('Modelo de Hardware', sys.hardware.isEmpty ? 'N/A' : sys.hardware),
-                _buildInfoRow('Número de Série (SN)', sys.serialNumber.isEmpty ? widget.device.serialNumber : sys.serialNumber),
+                _buildInfoRow('Número de Série (SN)', sys.serialNumber.isEmpty ? _device.serialNumber : sys.serialNumber),
                 _buildInfoRow('Versão do Firmware', sys.softwareVersion.isEmpty ? 'N/A' : sys.softwareVersion),
                 _buildInfoRow('Data de Compilação (Build)', sys.buildTime.isEmpty ? 'N/A' : sys.buildTime),
                 _buildInfoRow('Canais Físicos de Vídeo', sys.videoInChannels.toString()),
@@ -524,7 +740,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Parâmetros Gerais do NVR',
+                        'Parâmetros Gerais',
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -533,7 +749,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                 const Divider(height: 24),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Nome do Gravador'),
+                  title: const Text('Nome do Dispositivo'),
                   subtitle: Text(gen.machineName),
                   leading: const Icon(Icons.badge_outlined),
                 ),
@@ -605,8 +821,8 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   ],
                 ),
                 const Divider(height: 24),
-                const Text(
-                  'Reinicia remotamente o computador de bordo do gravador ou restaura as definições originais de fábrica.',
+                Text(
+                  'Reinicia remotamente o $_deviceNoun ou restaura as definições originais de fábrica.',
                   style: TextStyle(color: XmeyeColors.textSecondary, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
@@ -619,7 +835,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                         ),
                         onPressed: _confirmReboot,
                         icon: const Icon(Icons.power_settings_new),
-                        label: const Text('Reiniciar NVR'),
+                        label: Text('Reiniciar ${_device.kind.isRecorder ? _device.kind.label : 'Câmera'}'),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -663,7 +879,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   const CircularProgressIndicator(),
                   const SizedBox(height: 12),
                   Text(
-                    'Carregando codificação do Canal ${_selectedChannel + 1}...',
+                    'Carregando codificação $_ofChannel...',
                     style: const TextStyle(color: XmeyeColors.textSecondary),
                   ),
                 ],
@@ -673,7 +889,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         else if (enc == null)
           _buildErrorRetryWidget(
             message: _channelError ??
-                'Não foi possível obter os parâmetros de codificação do Canal ${_selectedChannel + 1}.',
+                'Não foi possível obter os parâmetros de codificação $_ofChannel.',
             onRetry: () => _loadChannelConfigs(_selectedChannel),
           )
         else ...<Widget>[
@@ -689,7 +905,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Fluxo Principal (Main Stream / HD) - Canal ${_selectedChannel + 1}',
+                          'Fluxo Principal (Main Stream / HD)$_channelSuffix',
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -795,7 +1011,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Fluxo Secundário (Extra Stream / SD) - Canal ${_selectedChannel + 1}',
+                          'Fluxo Secundário (Extra Stream / SD)$_channelSuffix',
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -874,7 +1090,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
             child: ElevatedButton.icon(
               onPressed: _isSaving ? null : () => _saveChannelEncode(enc),
               icon: const Icon(Icons.save),
-              label: Text('Salvar Codificação do Canal ${_selectedChannel + 1}'),
+              label: Text('Salvar Codificação $_ofChannel'),
             ),
           ),
         ],
@@ -902,7 +1118,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   const CircularProgressIndicator(),
                   const SizedBox(height: 12),
                   Text(
-                    'Carregando detecção de movimento do Canal ${_selectedChannel + 1}...',
+                    'Carregando detecção de movimento $_ofChannel...',
                     style: const TextStyle(color: XmeyeColors.textSecondary),
                   ),
                 ],
@@ -912,7 +1128,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         else if (mot == null)
           _buildErrorRetryWidget(
             message: _channelError ??
-                'Não foi possível obter a detecção de movimento do Canal ${_selectedChannel + 1}.',
+                'Não foi possível obter a detecção de movimento $_ofChannel.',
             onRetry: () => _loadChannelConfigs(_selectedChannel),
           )
         else ...<Widget>[
@@ -925,7 +1141,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      'Detecção de Movimento no Canal ${_selectedChannel + 1}',
+                      'Detecção de Movimento $_inChannel',
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                     ),
                     subtitle: const Text('Analisa alterações ópticas em tempo real'),
@@ -998,7 +1214,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Gravar Vídeo Automaticamente'),
-                    subtitle: const Text('Cria um arquivo de gravação no HD do NVR'),
+                    subtitle: const Text('Cria um arquivo de gravação no armazenamento do dispositivo'),
                     value: mot.recordEnable,
                     onChanged: mot.enabled
                         ? (bool val) => setState(() {
@@ -1022,7 +1238,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Alarme Sonoro no Gravador (Buzzer)'),
-                    subtitle: const Text('Emite bipe sonoro no alto-falante do NVR físico'),
+                    subtitle: const Text('Emite bipe sonoro no alto-falante do dispositivo'),
                     value: mot.buzzerEnable,
                     onChanged: mot.enabled
                         ? (bool val) => setState(() {
@@ -1053,7 +1269,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
             child: ElevatedButton.icon(
               onPressed: _isSaving ? null : () => _saveMotionConfig(mot),
               icon: const Icon(Icons.save),
-              label: Text('Salvar Movimento do Canal ${_selectedChannel + 1}'),
+              label: Text('Salvar Movimento $_ofChannel'),
             ),
           ),
         ],
@@ -1081,7 +1297,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   const CircularProgressIndicator(),
                   const SizedBox(height: 12),
                   Text(
-                    'Carregando parâmetros de gravação do Canal ${_selectedChannel + 1}...',
+                    'Carregando parâmetros de gravação $_ofChannel...',
                     style: const TextStyle(color: XmeyeColors.textSecondary),
                   ),
                 ],
@@ -1091,7 +1307,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         else if (rec == null)
           _buildErrorRetryWidget(
             message: _channelError ??
-                'Não foi possível obter os parâmetros de gravação do Canal ${_selectedChannel + 1}.',
+                'Não foi possível obter os parâmetros de gravação $_ofChannel.',
             onRetry: () => _loadChannelConfigs(_selectedChannel),
           )
         else ...<Widget>[
@@ -1224,7 +1440,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
             child: ElevatedButton.icon(
               onPressed: _isSaving ? null : () => _saveRecordConfig(rec),
               icon: const Icon(Icons.save),
-              label: Text('Salvar Gravação do Canal ${_selectedChannel + 1}'),
+              label: Text('Salvar Gravação $_ofChannel'),
             ),
           ),
         ],
@@ -1250,7 +1466,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
                   Text(
-                    'Consultando armazenamento e discos do NVR...',
+                    'Consultando armazenamento e discos do dispositivo...',
                     style: TextStyle(color: XmeyeColors.textSecondary),
                   ),
                 ],
@@ -1275,7 +1491,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                       const SizedBox(width: 8),
                       const Expanded(
                         child: Text(
-                          'Visão Geral do HD do NVR',
+                          'Visão Geral do Armazenamento',
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -1294,7 +1510,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   ),
                   const Divider(height: 20),
                   if (st == null || st.disks.isEmpty)
-                    const Text('Nenhum disco rígido reportado pelo NVR.')
+                    const Text('Nenhum disco rígido reportado pelo dispositivo.')
                   else ...<Widget>[
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1474,8 +1690,8 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'O NVR detectou esta baia física (${d.physicalNo}), porém a partição reporta 0 MB. '
-                                'Se um novo disco rígido (HDD/SSD) foi instalado nesta baia, ele deve ser formatado pelo NVR para inicializar o sistema de arquivos.',
+                                'O dispositivo detectou esta baia física (${d.physicalNo}), porém a partição reporta 0 MB. '
+                                'Se um novo disco rígido (HDD/SSD) foi instalado nesta baia, ele deve ser formatado pelo dispositivo para inicializar o sistema de arquivos.',
                                 style: const TextStyle(fontSize: 12, color: XmeyeColors.textSecondary),
                               ),
                               const SizedBox(height: 10),
@@ -1519,7 +1735,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
                   Text(
-                    'Carregando parâmetros de rede do NVR...',
+                    'Carregando parâmetros de rede do dispositivo...',
                     style: TextStyle(color: XmeyeColors.textSecondary),
                   ),
                 ],
@@ -1655,7 +1871,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
                   Text(
-                    'Lendo relógio interno do NVR...',
+                    'Lendo relógio interno do dispositivo...',
                     style: TextStyle(color: XmeyeColors.textSecondary),
                   ),
                 ],
@@ -1680,7 +1896,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
-                        'Relógio Interno do NVR',
+                        'Relógio Interno do Dispositivo',
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -1731,7 +1947,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                 const SizedBox(height: 8),
                 const Center(
                   child: Text(
-                    'Horário em tempo real reportado pelo chip RTC do NVR',
+                    'Horário em tempo real reportado pelo chip RTC do dispositivo',
                     style: TextStyle(color: XmeyeColors.textSecondary, fontSize: 12),
                   ),
                 ),
@@ -1742,7 +1958,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Atualiza instantaneamente o relógio interno do NVR com o horário exato do seu computador ou celular.',
+                  'Atualiza instantaneamente o relógio interno do dispositivo com o horário exato do seu computador ou celular.',
                   style: TextStyle(color: XmeyeColors.textSecondary, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
@@ -1766,61 +1982,245 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
   }
 
   // ==========================================
-  // TAB 8: TÍTULOS DOS CANAIS
+  // CÂMERAS DOS CANAIS (gravadores, escopo do dispositivo)
   // ==========================================
-  Widget _buildChannelTitlesTab() {
+  Widget _buildCamerasTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+        SettingsSectionCard(
+          icon: Icons.view_module_outlined,
+          title: 'Câmeras dos Canais',
+          description:
+              'Renomeie os canais (nome exibido no OSD) e toque em "Configurar" '
+              'para ver o IP da câmera e ajustar fluxo de vídeo, movimento e gravação.',
+          trailing: IconButton(
+            tooltip: 'Atualizar câmeras',
+            onPressed: _isLoadingRemoteCameras ? null : _reloadRemoteCameras,
+            icon: const Icon(Icons.refresh),
+          ),
+          children: <Widget>[
+            if (_isLoadingRemoteCameras) const LinearProgressIndicator(),
+            if (_remoteCamerasError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Não foi possível consultar os endereços das câmeras: $_remoteCamerasError',
+                  style: const TextStyle(fontSize: 12, color: Colors.orange),
+                ),
+              ),
+            for (int i = 0; i < _channelTitles.length; i++) _buildCameraChannelTile(i),
+            const SizedBox(height: 8),
+            ElevatedButton.icon(
+              onPressed: _isSaving ? null : _saveChannelTitles,
+              icon: const Icon(Icons.save),
+              label: const Text('Salvar Nomes dos Canais'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCameraChannelTile(int channel) {
+    final RemoteCameraInfo? cam = _remoteCameras[channel];
+    final TextEditingController ctrl = _titleControllers.putIfAbsent(
+      channel,
+      () => TextEditingController(text: _channelTitles[channel]),
+    );
+    final String status = _isLoadingRemoteCameras
+        ? 'Consultando câmera...'
+        : cam != null
+            ? '${cam.endpoint}${cam.protocol.isEmpty ? '' : ' • ${cam.protocol}'}'
+                '${cam.isEnabled ? '' : ' • desabilitada'}'
+            : 'Sem câmera IP vinculada';
+    final Color statusColor = cam != null && cam.isEnabled
+        ? XmeyeColors.onlineGreen
+        : XmeyeColors.textSecondary;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Row(
+                TextField(
+                  controller: ctrl,
+                  decoration: InputDecoration(
+                    labelText: 'CH-${(channel + 1).toString().padLeft(2, '0')}',
+                    prefixIcon: const Icon(Icons.videocam_outlined),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
                   children: <Widget>[
-                    Icon(Icons.edit_note, color: XmeyeColors.primary),
-                    SizedBox(width: 8),
+                    Icon(Icons.circle, size: 8, color: statusColor),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Nomes Gravados no NVR (OSD)',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        status,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: XmeyeColors.textSecondary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
                 ),
-                const Divider(height: 20),
-                const Text(
-                  'Estes nomes são salvos na memória do próprio gravador e aparecem no OSD das câmeras e no app oficial.',
-                  style: TextStyle(color: XmeyeColors.textSecondary, fontSize: 13),
-                ),
-                const SizedBox(height: 16),
-                ...List<Widget>.generate(_channelTitles.length, (int i) {
-                  final TextEditingController ctrl =
-                      _titleControllers[i] ?? TextEditingController(text: _channelTitles[i]);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: TextField(
-                      controller: ctrl,
-                      decoration: InputDecoration(
-                        labelText: 'Canal ${i + 1}',
-                        prefixIcon: const Icon(Icons.videocam_outlined),
-                      ),
-                    ),
-                  );
-                }),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: _isSaving ? null : _saveChannelTitles,
-                    icon: const Icon(Icons.save),
-                    label: const Text('Salvar Nomes de Todos os Canais'),
-                  ),
-                ),
               ],
             ),
+          ),
+          const SizedBox(width: 10),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: OutlinedButton.icon(
+              onPressed: () => _openCameraChannel(channel),
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text('Configurar'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openCameraChannel(int channel) async {
+    await NvrSettingsScreen.openCamera(
+      context,
+      device: _device,
+      repository: widget.repository,
+      channel: channel,
+    );
+    await _syncTitlesFromRepository();
+  }
+
+  /// Recarrega os nomes dos canais salvos localmente (podem ter sido
+  /// alterados na tela da câmera) sem precisar reconectar ao gravador.
+  Future<void> _syncTitlesFromRepository() async {
+    final List<DeviceEntity> devices = await widget.repository.loadDevices();
+    if (!mounted) return;
+    for (final DeviceEntity d in devices) {
+      if (d.id != _device.id) continue;
+      setState(() {
+        _device = d;
+        _channelTitles = d.effectiveChannels.map((ChannelEntity c) => c.name).toList();
+        _initTitleControllers();
+      });
+      return;
+    }
+  }
+
+  // ==========================================
+  // CÂMERA DO CANAL (escopo do canal em gravadores)
+  // ==========================================
+  Widget _buildCameraInfoTab() {
+    final RemoteCameraInfo? cam = _remoteCameras[_selectedChannel];
+    final RemoteCameraVersion? version = _cameraVersions[_selectedChannel];
+    final TextEditingController titleCtrl = _titleControllers.putIfAbsent(
+      _selectedChannel,
+      () => TextEditingController(
+        text: _selectedChannel < _channelTitles.length ? _channelTitles[_selectedChannel] : '',
+      ),
+    );
+
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: <Widget>[
+        _buildChannelSelectorHeader(),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              SettingsSectionCard(
+                icon: Icons.videocam_outlined,
+                title: 'Câmera Conectada ao Canal',
+                trailing: IconButton(
+                  tooltip: 'Atualizar',
+                  onPressed: _isLoadingRemoteCameras ? null : _reloadRemoteCameras,
+                  icon: const Icon(Icons.refresh),
+                ),
+                children: <Widget>[
+                  if (_isLoadingRemoteCameras)
+                    const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (cam == null)
+                    Text(
+                      _remoteCamerasError ??
+                          'Nenhuma câmera IP vinculada a este canal '
+                              '(canal analógico ou vazio).',
+                      style: const TextStyle(color: XmeyeColors.textSecondary),
+                    )
+                  else ...<Widget>[
+                    SettingsInfoRow('Endereço IP', cam.ipAddress),
+                    SettingsInfoRow('Porta', cam.port > 0 ? cam.port.toString() : ''),
+                    SettingsInfoRow('Protocolo', cam.protocol),
+                    SettingsInfoRow('Tipo', cam.deviceType),
+                    SettingsInfoRow('Usuário na câmera', cam.username),
+                    SettingsInfoRow('Fluxo recebido pelo gravador', cam.streamLabel),
+                    SettingsInfoRow('Situação', cam.isEnabled ? 'Habilitada' : 'Desabilitada'),
+                    if (cam.macAddress.isNotEmpty) SettingsInfoRow('MAC', cam.macAddress),
+                    if (cam.serialNumber.isNotEmpty)
+                      SettingsInfoRow('Número de série', cam.serialNumber),
+                    if (cam.mainRtspUrl.isNotEmpty)
+                      SettingsInfoRow('RTSP principal', cam.mainRtspUrl),
+                    if (cam.subRtspUrl.isNotEmpty)
+                      SettingsInfoRow('RTSP secundário', cam.subRtspUrl),
+                  ],
+                ],
+              ),
+              if (version != null && !version.isEmpty) ...<Widget>[
+                const SizedBox(height: 12),
+                SettingsSectionCard(
+                  icon: Icons.memory_outlined,
+                  title: 'Firmware da Câmera',
+                  children: <Widget>[
+                    SettingsInfoRow('Modelo', version.hardware),
+                    SettingsInfoRow('Versão do firmware', version.softwareVersion),
+                    SettingsInfoRow('Compilação', version.buildTime),
+                    SettingsInfoRow('Número de série', version.serialNumber),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              SettingsSectionCard(
+                icon: Icons.drive_file_rename_outline_rounded,
+                title: 'Nome do Canal',
+                description: 'Nome gravado no ${_device.kind.label} e exibido no OSD da imagem.',
+                children: <Widget>[
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nome',
+                      prefixIcon: Icon(Icons.videocam_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    onPressed: _isSaving ? null : _saveChannelTitles,
+                    icon: const Icon(Icons.save),
+                    label: const Text('Salvar Nome'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => NvrSettingsScreen.openDevice(
+                  context,
+                  device: _device,
+                  repository: widget.repository,
+                ),
+                icon: Icon(_device.kind == DeviceKind.dvr ? Icons.dvr_rounded : Icons.dns_rounded),
+                label: Text('Configurações do ${_device.kind.label} (disco, rede, usuários)'),
+              ),
+            ],
           ),
         ),
       ],
@@ -1830,8 +2230,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
   // ==========================================
   // COMPONENTES AUXILIARES
   // ==========================================
+  /// Seletor de canal: só aparece no escopo da câmera de um gravador (permite
+  /// alternar entre câmeras). Numa câmera avulsa o canal é único e fixo.
   Widget _buildChannelSelectorHeader() {
-    final int count = widget.device.channelCount > 0 ? widget.device.channelCount : 8;
+    if (!_isChannelScope || !_device.isMultiChannel) {
+      return const SizedBox.shrink();
+    }
+    final int count = _device.channelCount;
 
     return Container(
       color: Colors.white,
@@ -1852,9 +2257,14 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
               underline: const SizedBox.shrink(),
               items: List<DropdownMenuItem<int>>.generate(count, (int i) {
                 final String label = i < _channelTitles.length ? _channelTitles[i] : 'CANAL ${i + 1}';
+                final RemoteCameraInfo? cam = _remoteCameras[i];
                 return DropdownMenuItem<int>(
                   value: i,
-                  child: Text('Canal ${i + 1} - $label'),
+                  child: Text(
+                    'CH-${(i + 1).toString().padLeft(2, '0')} • $label'
+                    '${cam != null ? '  (${cam.ipAddress})' : ''}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 );
               }),
               onChanged: (int? val) {
@@ -1906,30 +2316,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     );
   }
 
-  Widget _buildInfoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(color: XmeyeColors.textSecondary),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildInfoRow(String label, String value) => SettingsInfoRow(label, value);
 
   // ==========================================
   // AÇÕES DE PERSISTÊNCIA DVRIP
@@ -1940,7 +2327,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     final Result<void> res = await _client.saveGeneralConfig(_generalConfig!);
     if (mounted) setState(() => _isSaving = false);
     if (res.isSuccess) {
-      _showFeedback('Parâmetros gerais do NVR salvos com sucesso!');
+      _showFeedback('Parâmetros gerais salvos com sucesso!');
     } else {
       _showFeedback(res.errorOrNull ?? 'Falha ao salvar parâmetros gerais.', isError: true);
     }
@@ -1951,7 +2338,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     final Result<void> res = await _client.saveChannelEncodeConfig(_selectedChannel, config);
     if (mounted) setState(() => _isSaving = false);
     if (res.isSuccess) {
-      _showFeedback('Codificação do Canal ${_selectedChannel + 1} salva com sucesso!');
+      _showFeedback('Codificação $_ofChannel salva com sucesso!');
     } else {
       _showFeedback(res.errorOrNull ?? 'Falha ao salvar codificação.', isError: true);
     }
@@ -1962,7 +2349,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     final Result<void> res = await _client.saveMotionDetectConfig(_selectedChannel, config);
     if (mounted) setState(() => _isSaving = false);
     if (res.isSuccess) {
-      _showFeedback('Detecção de movimento do Canal ${_selectedChannel + 1} salva com sucesso!');
+      _showFeedback('Detecção de movimento $_ofChannel salva com sucesso!');
     } else {
       _showFeedback(res.errorOrNull ?? 'Falha ao salvar detecção de movimento.', isError: true);
     }
@@ -1973,7 +2360,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     final Result<void> res = await _client.saveRecordConfig(_selectedChannel, config);
     if (mounted) setState(() => _isSaving = false);
     if (res.isSuccess) {
-      _showFeedback('Configuração de gravação do Canal ${_selectedChannel + 1} salva com sucesso!');
+      _showFeedback('Configuração de gravação $_ofChannel salva com sucesso!');
     } else {
       _showFeedback(res.errorOrNull ?? 'Falha ao salvar gravação.', isError: true);
     }
@@ -2010,7 +2397,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
           if (clockRes.isSuccess) _deviceClockTime = clockRes.dataOrNull;
         });
       }
-      _showFeedback('Relógio do NVR sincronizado com sucesso com este dispositivo!');
+      _showFeedback('Relógio sincronizado com o horário deste aparelho!');
     } else {
       if (mounted) setState(() => _isSaving = false);
       _showFeedback(res.errorOrNull ?? 'Falha ao sincronizar horário.', isError: true);
@@ -2033,14 +2420,13 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
         remoteChannels.add(ChannelEntity(index: i, name: titles[i]));
       }
       final List<ChannelEntity> mergedChannels =
-          widget.device.mergeRemoteChannels(
+          _device.mergeRemoteChannels(
             remoteChannels,
             remoteChannelCount: titles.length,
           );
-      await widget.repository.saveDevice(
-        widget.device.copyWith(channels: mergedChannels),
-      );
-      _showFeedback('Nomes de todos os canais salvos com sucesso no NVR!');
+      _device = _device.copyWith(channels: mergedChannels);
+      await widget.repository.saveDevice(_device);
+      _showFeedback('Nomes dos canais salvos no gravador!');
     } else {
       _showFeedback(res.errorOrNull ?? 'Falha ao salvar nomes dos canais.', isError: true);
     }
@@ -2052,7 +2438,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       builder: (BuildContext ctx) => AlertDialog(
         title: const Text('Reiniciar Gravador?'),
         content: const Text(
-          'O NVR será reiniciado remotamente. As conexões de vídeo serão temporariamente interrompidas.',
+          'O dispositivo será reiniciado remotamente. As conexões de vídeo serão temporariamente interrompidas.',
         ),
         actions: <Widget>[
           TextButton(
@@ -2070,7 +2456,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     if (confirm == true) {
       final Result<void> res = await _client.rebootDevice();
       if (res.isSuccess) {
-        _showFeedback('Comando de reinicialização enviado ao NVR!');
+        _showFeedback('Comando de reinicialização enviado ao dispositivo!');
       } else {
         _showFeedback(res.errorOrNull ?? 'Erro ao reiniciar.', isError: true);
       }
@@ -2101,7 +2487,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     if (confirm == true) {
       final Result<void> res = await _client.restoreFactoryDefaults();
       if (res.isSuccess) {
-        _showFeedback('Comando de restauração enviado ao NVR!');
+        _showFeedback('Comando de restauração enviado ao dispositivo!');
       } else {
         _showFeedback(res.errorOrNull ?? 'Erro ao restaurar.', isError: true);
       }
@@ -2143,7 +2529,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
       builder: (BuildContext ctx) => AlertDialog(
         title: Text('Formatar Disco Físico #${disk.physicalNo + 1}?'),
         content: Text(
-          'ATENÇÃO: Todas as gravações e arquivos deste disco (Baia ${disk.physicalNo}) serão apagados e a partição será reinicializada pelo NVR!\n\n'
+          'ATENÇÃO: Todas as gravações e arquivos deste disco (Baia ${disk.physicalNo}) serão apagados e a partição será reinicializada pelo dispositivo!\n\n'
           'Deseja prosseguir com a formatação?',
         ),
         actions: <Widget>[
@@ -2169,7 +2555,7 @@ class _NvrSettingsScreenState extends State<NvrSettingsScreen>
     );
     if (mounted) setState(() => _isSaving = false);
     if (res.isSuccess) {
-      _showFeedback('Comando de formatação enviado ao NVR!');
+      _showFeedback('Comando de formatação enviado ao dispositivo!');
       await _reloadStorage();
     } else {
       _showFeedback(res.errorOrNull ?? 'Falha ao formatar disco.', isError: true);
