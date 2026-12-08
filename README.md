@@ -19,6 +19,8 @@
   - [3.1 Menu Interativo com 1 Clique (`build.bat`)](#31-menu-interativo-com-1-clique-buildbat)
   - [3.2 Parâmetros de Linha de Comando](#32-parâmetros-de-linha-de-comando)
   - [3.3 Artefatos Gerados na Pasta `dist/`](#33-artefatos-gerados-na-pasta-dist)
+  - [3.4 CI/CD e Publicação de Versões (GitHub Actions)](#34-cicd-e-publicação-de-versões-github-actions)
+  - [3.5 Atualização Automática do App](#35-atualização-automática-do-app)
 - [4. Estrutura de Pastas do Repositório](#4-estrutura-de-pastas-do-repositório)
 - [5. Guia para Prosseguir o Desenvolvimento](#5-guia-para-prosseguir-o-desenvolvimento)
   - [5.1 Execução em Modo de Desenvolvimento](#51-execução-em-modo-de-desenvolvimento)
@@ -133,9 +135,42 @@ Os instaladores gerados são gravados em `dist/`:
 | Arquivo | Plataforma | Tipo | Descrição |
 | :--- | :--- | :--- | :--- |
 | `dist/windows/XMEye-Local-Pro-v1.0.0-Setup.exe` | Windows | **Instalador Oficial** | Instalador executável via Inno Setup com assistente em Português/Inglês, ícone oficial, atalhos na Área de Trabalho e Menu Iniciar, e desinstalador limpo. |
-| `dist/windows/XMEye-Local-Pro-Windows-x64-v1.0.0-Portable.zip` | Windows | **Portátil** | Pacote ZIP descompactável que roda diretamente sem necessidade de instalação. |
+| `dist/windows/XMEye-Local-Pro-v1.0.0-Windows-x64-Portable.zip` | Windows | **Portátil** | Pacote ZIP descompactável que roda diretamente sem necessidade de instalação. |
 | `dist/android/XMEye-Local-Pro-v1.0.0.apk` | Android | **APK Release** | Pacote APK universal pronto para instalação em smartphones e tablets Android. |
 | `dist/checksums.txt` | Geral | **Integridade** | Hashes de verificação SHA-256 de todos os artefatos gerados. |
+
+### 3.4 CI/CD e Publicação de Versões (GitHub Actions)
+
+| Workflow | Quando roda | O que faz |
+| :--- | :--- | :--- |
+| [`ci.yml`](.github/workflows/ci.yml) | Push em `main` e Pull Requests | `flutter analyze` + `flutter test` |
+| [`release.yml`](.github/workflows/release.yml) | Tag `vX.Y.Z` (ou manual) | Testa e compila **APK Android**, **Setup.exe + ZIP portátil Windows** e **tar.gz Linux x64**, gera `checksums.txt` e publica o GitHub Release |
+
+**Publicar uma nova versão:**
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+A versão do app (`--build-name`) vem da tag e o `--build-number` do número da execução do workflow, então não é preciso editar o `pubspec.yaml`.
+
+**Assinatura Android (obrigatória para releases):** todas as versões precisam ser assinadas com a mesma chave, senão o Android recusa instalar a atualização por cima. A chave fica **fora do Git** (`app/android/key.properties` + arquivo `.jks`, ambos ignorados). Para cadastrar os secrets do workflow (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`):
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\set-android-secrets.ps1
+```
+> Guarde uma cópia de segurança do `.jks` e das senhas. Se a chave for perdida, os usuários terão que desinstalar o app para instalar versões novas.
+
+**Linux:** o pacote `tar.gz` requer `libmpv` instalado (`sudo apt install libmpv2`).
+
+### 3.5 Atualização Automática do App
+
+- Ao abrir (no máximo a cada 6 h) e pelo botão **Configurações → Atualizações → Verificar agora**, o app consulta `releases/latest` do repositório no GitHub (somente leitura, nenhum dado é enviado). A verificação automática pode ser desligada na mesma tela.
+- O pacote da plataforma é baixado e conferido com o SHA-256 do `checksums.txt` antes de instalar:
+  - **Android:** abre o instalador do sistema (na primeira vez pede a permissão "instalar apps desconhecidos").
+  - **Windows instalado:** executa o `Setup.exe` em modo silencioso, que fecha e reabre o app.
+  - **Windows portátil / Linux:** substitui os arquivos da pasta do app após ele fechar e o reabre.
+- Para tornar uma versão **obrigatória**, inclua `[obrigatoria]` nas notas do Release: o diálogo não poderá ser dispensado.
+- Forks podem apontar para o próprio repositório com `--dart-define=UPDATE_REPOSITORY=dono/repositorio`.
+- **Os nomes dos arquivos anexados ao Release fazem parte do contrato do atualizador** (`*.apk`, `*-Setup.exe`, `*Windows*.zip`, `*Linux*.tar.gz`, `checksums.txt`).
 
 ---
 

@@ -36,6 +36,8 @@ class AppSettingsEntity {
   final int lanDiscoveryTimeoutMs;
   final PlaybackZoomOption defaultPlaybackZoom;
   final int defaultPlaybackFilter; // 0 = Todos, 1 = Movimento, 2 = Regular
+  /// Consulta o GitHub Releases ao abrir o app para oferecer novas versões.
+  final bool autoCheckUpdates;
 
   const AppSettingsEntity({
     this.defaultGridCount = 4,
@@ -48,6 +50,7 @@ class AppSettingsEntity {
     this.lanDiscoveryTimeoutMs = 2200,
     this.defaultPlaybackZoom = PlaybackZoomOption.zoom1h,
     this.defaultPlaybackFilter = 0,
+    this.autoCheckUpdates = true,
   });
 
   AppSettingsEntity copyWith({
@@ -61,6 +64,7 @@ class AppSettingsEntity {
     int? lanDiscoveryTimeoutMs,
     PlaybackZoomOption? defaultPlaybackZoom,
     int? defaultPlaybackFilter,
+    bool? autoCheckUpdates,
   }) {
     return AppSettingsEntity(
       defaultGridCount: defaultGridCount ?? this.defaultGridCount,
@@ -75,6 +79,7 @@ class AppSettingsEntity {
       defaultPlaybackZoom: defaultPlaybackZoom ?? this.defaultPlaybackZoom,
       defaultPlaybackFilter:
           defaultPlaybackFilter ?? this.defaultPlaybackFilter,
+      autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
     );
   }
 
@@ -89,6 +94,7 @@ class AppSettingsEntity {
     'lanDiscoveryTimeoutMs': lanDiscoveryTimeoutMs,
     'defaultPlaybackZoom': defaultPlaybackZoom.name,
     'defaultPlaybackFilter': defaultPlaybackFilter,
+    'autoCheckUpdates': autoCheckUpdates,
   };
 
   factory AppSettingsEntity.fromJson(Map<String, dynamic> json) {
@@ -149,6 +155,9 @@ class AppSettingsEntity {
       defaultPlaybackFilter: json['defaultPlaybackFilter'] is int
           ? (json['defaultPlaybackFilter'] as int).clamp(0, 2)
           : 0,
+      autoCheckUpdates: json['autoCheckUpdates'] is bool
+          ? json['autoCheckUpdates'] as bool
+          : true,
     );
   }
 }

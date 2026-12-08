@@ -1,13 +1,15 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/xmeye_theme.dart';
 import '../../data/repositories/local_device_repository.dart';
+import '../../data/update/github_release_service.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../widgets/device_kind_icon.dart';
+import '../widgets/update/app_update_flow.dart';
 import 'nvr_settings_screen.dart';
 
 /// Tela completa de Configurações, Informações do Programa e Dados do Criador.
@@ -31,6 +33,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoading = true;
   String _snapshotsPath = '';
   int _snapshotCount = 0;
+  String _appVersion = '';
+  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -44,6 +48,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final Directory dir = await widget.repository.getSnapshotsDirectory();
     final List<File> snapshots = await widget.repository.listSnapshots();
     final List<DeviceEntity> devs = await widget.repository.loadDevices();
+    final String version =
+        (await GithubReleaseService().currentVersion())?.toString() ?? '';
 
     if (!mounted) {
       return;
@@ -53,6 +59,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _devices = devs;
       _snapshotsPath = dir.path;
       _snapshotCount = snapshots.length;
+      _appVersion = version;
       _isLoading = false;
     });
   }
@@ -157,6 +164,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 12),
                 _buildCreatorCard(),
                 const SizedBox(height: 12),
+                _buildUpdatesCard(),
+                const SizedBox(height: 12),
                 _buildNvrDevicesSection(),
                 const SizedBox(height: 12),
                 _buildMonitorPreferencesCard(),
@@ -206,8 +215,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const <Widget>[
-                      Text(
+                    children: <Widget>[
+                      const Text(
                         'XMEye Local Pro',
                         style: TextStyle(
                           fontSize: 18,
@@ -215,10 +224,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           color: XmeyeColors.textPrimary,
                         ),
                       ),
-                      SizedBox(height: 3),
+                      const SizedBox(height: 3),
                       Text(
-                        'Edição Clean-Room • Versão 1.0.0 (Release)',
-                        style: TextStyle(
+                        _appVersion.isEmpty
+                            ? 'Edição Clean-Room'
+                            : 'Edição Clean-Room • Versão $_appVersion',
+                        style: const TextStyle(
                           fontSize: 12.5,
                           color: XmeyeColors.textSecondary,
                           fontWeight: FontWeight.w500,
@@ -260,6 +271,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _checkUpdatesNow() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      await AppUpdateFlow().checkManually(context);
+    } finally {
+      if (mounted) {
+        setState(() => _checkingUpdate = false);
+      }
+    }
+  }
+
+  Widget _buildUpdatesCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _buildCardHeader(Icons.system_update_rounded, 'Atualizações'),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 6),
+            _buildSettingSwitchItem(
+              icon: Icons.update_rounded,
+              title: 'Verificar automaticamente',
+              subtitle:
+                  'Consulta o GitHub ao abrir o app (somente leitura, sem enviar dados).',
+              value: _settings.autoCheckUpdates,
+              onChanged: (bool val) {
+                _updateSettings(_settings.copyWith(autoCheckUpdates: val));
+              },
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    _appVersion.isEmpty
+                        ? 'Versão instalada: desconhecida'
+                        : 'Versão instalada: $_appVersion',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: XmeyeColors.textSecondary,
+                    ),
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: _checkingUpdate ? null : _checkUpdatesNow,
+                  icon: _checkingUpdate
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Verificar agora'),
+                ),
+              ],
             ),
           ],
         ),

@@ -1,0 +1,265 @@
+name: Release
+
+# Publica uma versão ao enviar uma tag `vX.Y.Z`:
+#   git tag v1.0.0 && git push origin v1.0.0
+# O app instalado consulta `releases/latest` e se atualiza a partir dos
+# arquivos anexados aqui (os nomes dos arquivos fazem parte do contrato).
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão (ex.: 1.0.1) — gera uma build de teste sem publicar"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: "3.50.1"
+  APP_NAME: XMEye-Local-Pro
+
+jobs:
+  version:
+    name: Resolver versão
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build_number: ${{ steps.v.outputs.build_number }}
+    steps:
+      - id: v
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ github.event.inputs.version }}"
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Versão inválida: '$VERSION' (use X.Y.Z)"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  android:
+    name: Android APK
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Chave de assinatura
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::Secret ANDROID_KEYSTORE_BASE64 ausente. Sem a chave fixa o Android recusa atualizar por cima da versão instalada."
+              exit 1
+            fi
+            echo "::warning::Sem chave de release: APK de teste assinado com chave de debug."
+            exit 0
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          {
+            echo "XMEYE_KEYSTORE_PATH=$KEYSTORE_PATH"
+            echo "XMEYE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "XMEYE_KEY_ALIAS=$KEY_ALIAS"
+            echo "XMEYE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - run: flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release --build-name="$VERSION" --build-number="$BUILD_NUMBER"
+
+      - name: Renomear
+        run: |
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-release.apk "../dist/${APP_NAME}-v${VERSION}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows (Setup + Portable)
+    needs: [version, test]
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Build Windows
+        working-directory: app
+        shell: pwsh
+        run: |
+          flutter pub get
+          flutter build windows --release --build-name="$env:VERSION" --build-number="$env:BUILD_NUMBER"
+
+      - name: Pacote portátil (.zip)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
+          Compress-Archive -Path "app/build/windows/x64/runner/Release/*" `
+            -DestinationPath "dist/windows/$env:APP_NAME-v$env:VERSION-Windows-x64-Portable.zip" `
+            -CompressionLevel Optimal
+
+      - name: Instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+            )
+            $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $found) {
+              choco install innosetup -y --no-progress | Out-Null
+              $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            }
+            if (-not $found) { throw "Inno Setup não encontrado" }
+            $iscc = $found
+          } else {
+            $iscc = $iscc.Source
+          }
+          & $iscc "/DMyAppVersion=$env:VERSION" scripts/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC falhou ($LASTEXITCODE)" }
+          Get-ChildItem dist/windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/windows/*.exe
+            dist/windows/*.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux x64
+    needs: [version, test]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependências de sistema
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Build Linux
+        run: |
+          flutter pub get
+          flutter build linux --release --build-name="$VERSION" --build-number="$BUILD_NUMBER"
+
+      - name: Empacotar (.tar.gz)
+        run: |
+          mkdir -p ../dist
+          tar -czf "../dist/${APP_NAME}-v${VERSION}-Linux-x64.tar.gz" -C build/linux/x64/release/bundle .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publicar release
+    needs: [version, android, windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums SHA-256
+        working-directory: artifacts
+        run: |
+          sha256sum * > checksums.txt
+          cat checksums.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: XMEye Local Pro v${{ env.VERSION }}
+          generate_release_notes: true
+          append_body: true
+          body: |
+            ## Downloads
+            - **Android:** `XMEye-Local-Pro-v${{ env.VERSION }}.apk`
+            - **Windows:** `XMEye-Local-Pro-v${{ env.VERSION }}-Setup.exe` (instalador) ou `...-Windows-x64-Portable.zip`
+            - **Linux x64:** `XMEye-Local-Pro-v${{ env.VERSION }}-Linux-x64.tar.gz` (requer `libmpv2`: `sudo apt install libmpv2`)
+
+            Versões já instaladas detectam esta atualização automaticamente.
+            Confira a integridade dos arquivos com `checksums.txt`.
+          files: artifacts/*
+          fail_on_unmatched_files: true

@@ -24,6 +24,11 @@ dist/
 **/test_device.local.json
 .env*
 *.local
+**/key.properties
+*.jks
+*.keystore
+*.p12
+*.pem
 
 # IDEs e sistema operacional
 .idea/

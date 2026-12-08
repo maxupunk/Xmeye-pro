@@ -7,7 +7,7 @@
 
 #define MyAppName "XMEye Local Pro"
 #define MyAppPublisher "Master Sistemas"
-#define MyAppURL "https://github.com/mastersistemas"
+#define MyAppURL "https://github.com/maxupunk/Xmeye-pro"
 #define MyAppExeName "xmeye_local_pro.exe"
 #define SourceDir "..\app\build\windows\x64\runner\Release"
 
@@ -56,4 +56,6 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+; Atualização automática (/SILENT disparado pelo app): reabre o programa ao terminar
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent
 

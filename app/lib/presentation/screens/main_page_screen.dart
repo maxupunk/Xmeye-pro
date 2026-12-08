@@ -1,7 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/xmeye_theme.dart';
 import '../../data/repositories/local_device_repository.dart';
+import '../../domain/entities/app_settings_entity.dart';
+import '../widgets/update/app_update_flow.dart';
 import 'album_screen.dart';
 import 'device_list_screen.dart';
 import 'settings_screen.dart';
@@ -20,6 +22,29 @@ class MainPageScreen extends StatefulWidget {
 class _MainPageScreenState extends State<MainPageScreen> {
   int _currentIndex = 0;
   final GlobalKey<AlbumScreenState> _albumKey = GlobalKey<AlbumScreenState>();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleUpdateCheck());
+  }
+
+  /// Verifica novas versões alguns segundos após abrir, sem atrasar o início.
+  Future<void> _scheduleUpdateCheck() async {
+    try {
+      final AppSettingsEntity settings = await widget.repository.loadSettings();
+      if (!settings.autoCheckUpdates) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(seconds: 4));
+      if (!mounted) {
+        return;
+      }
+      await AppUpdateFlow().checkOnStartup(context);
+    } catch (_) {
+      // Falhas na verificação nunca devem afetar o uso do aplicativo.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

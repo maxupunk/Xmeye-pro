@@ -29,6 +29,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private var methodChannel: MethodChannel? = null
+    private var updaterChannel: UpdaterChannel? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val playExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -53,6 +54,7 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             handleMethodCall(call, result)
         }
+        updaterChannel = UpdaterChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -324,6 +326,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        updaterChannel?.dispose()
+        updaterChannel = null
         stopAudioRecordInternal()
         playExecutor.execute {
             releaseAudioTrack()

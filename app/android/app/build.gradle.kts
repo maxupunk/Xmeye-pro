@@ -1,8 +1,29 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Assinatura de release: lida de android/key.properties (máquina local, fora do Git)
+// ou das variáveis XMEYE_KEYSTORE_* (CI). Sem elas, usa a chave de debug.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("key.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun signingValue(propKey: String, envKey: String): String? =
+    (keystoreProperties.getProperty(propKey) ?: System.getenv(envKey))?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("storeFile", "XMEYE_KEYSTORE_PATH")
+val releaseStorePassword = signingValue("storePassword", "XMEYE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingValue("keyAlias", "XMEYE_KEY_ALIAS")
+val releaseKeyPassword = signingValue("keyPassword", "XMEYE_KEY_PASSWORD")
+val hasReleaseSigning = releaseStoreFile != null && releaseStorePassword != null &&
+    releaseKeyAlias != null && releaseKeyPassword != null && file(releaseStoreFile).exists()
 
 android {
     namespace = "com.master.xmeyelocal.xmeye_local_pro"
@@ -29,11 +50,27 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // A mesma chave precisa assinar todas as versões, senão o Android
+            // recusa a atualização por cima da versão instalada.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn("XMEye: assinatura de release ausente, usando chave de debug.")
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

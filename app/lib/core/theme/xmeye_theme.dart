@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Paleta de cores extraída de `res/values/colors.xml` do XMEye Pro 1.5.1(G).
 abstract final class XmeyeColors {

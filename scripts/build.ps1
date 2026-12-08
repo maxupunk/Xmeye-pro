@@ -207,7 +207,7 @@ if ($Platform -eq 'All' -or $Platform -eq 'Windows') {
 
         # 1. Gerar versão Portátil (.zip)
         Write-Step "Criando pacote portátil Windows (.zip)..."
-        $portableZip = Join-Path $script:DistWindows "XMEye-Local-Pro-Windows-x64-v$appVersion-Portable.zip"
+        $portableZip = Join-Path $script:DistWindows "XMEye-Local-Pro-v$appVersion-Windows-x64-Portable.zip"
         if (Test-Path $portableZip) {
             Remove-Item $portableZip -Force
         }

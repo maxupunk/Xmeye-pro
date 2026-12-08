@@ -77,6 +77,16 @@ Ao trabalhar neste repositório, atue estritamente como um **Engenheiro de Softw
 - Câmeras do NVR: em `NetWork.RemoteDeviceV3` o `Enable` do decodificador pode vir `false` com o canal funcionando (use o `Enable` do canal); `NetWork.RemoteDevice` (legado) traz valores de fábrica (`192.168.0.10`). `CameraVersionInfo.[ch]` pode retornar Ret=607 (sem suporte).
 - Novos comandos DVRIP devem usar `DvripClient.requestJson(...)` em um serviço próprio, em vez de crescer o `DvripClient`.
 
+### 2.8 Atualização Automática e Releases
+- `GithubReleaseService` (`data/update/`) consulta `releases/latest` (repositório em `AppReleaseConfig`, sobrescrevível por `--dart-define=UPDATE_REPOSITORY`). `AppUpdateInstaller` baixa, valida SHA-256 (`checksums.txt`) e instala: APK via canal nativo `xmeye_local_pro/updater` (`UpdaterChannel.kt` + FileProvider), Setup Inno silencioso no Windows, substituição de pasta no Windows portátil/Linux.
+- A UI fica em `presentation/widgets/update/app_update_flow.dart`. Falhas de rede na verificação automática nunca devem bloquear o app.
+- **Não renomeie os artefatos** gerados em `.github/workflows/release.yml` sem ajustar `AppUpdateInfo.packageFor`.
+- Releases são disparados por tag `vX.Y.Z`. O APK de release precisa sempre da mesma chave (`key.properties`/secrets `ANDROID_*`); **nunca versione `key.properties` ou `.jks`**.
+- O Flutter 3.50 deprecou `package:flutter/material.dart`: use `package:material_ui/material_ui.dart`.
+
+### 2.9 Dados Sensíveis
+- Nunca grave senhas reais, IPs/MACs de equipamentos reais ou caminhos locais em código, testes, docs ou logs. Testes ao vivo leem `XMEYE_TEST_HOST/USER/PASS` do ambiente.
+
 ---
 
 ## 3. Comandos Essenciais para o Agente
