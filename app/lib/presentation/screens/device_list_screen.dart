@@ -6,6 +6,7 @@ import '../../data/network/dvrip_client.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
 import '../../domain/repositories/i_device_repository.dart';
+import '../widgets/device_kind_icon.dart';
 import 'add_device_screen.dart';
 import 'monitor_screen.dart';
 import 'nvr_settings_screen.dart';
@@ -250,8 +251,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     DeviceEntity device,
     ChannelEntity channel,
   ) async {
-    final List<ChannelEntity> updatedChannels =
-        device.effectiveChannels.map((ChannelEntity c) {
+    final List<ChannelEntity> updatedChannels = device.effectiveChannels.map((
+      ChannelEntity c,
+    ) {
       if (c.index == channel.index) {
         return c.copyWith(isDualLens: !c.isDualLens);
       }
@@ -267,16 +269,18 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     int initialChannel = 0,
     int initialTab = 0,
   }) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => NvrSettingsScreen(
-          device: device,
-          repository: widget.repository,
-          initialChannelIndex: initialChannel,
-          initialTabIndex: initialTab,
-        ),
-      ),
-    ).then((_) => _loadSavedDevices());
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => NvrSettingsScreen(
+              device: device,
+              repository: widget.repository,
+              initialChannelIndex: initialChannel,
+              initialTabIndex: initialTab,
+            ),
+          ),
+        )
+        .then((_) => _loadSavedDevices());
   }
 
   @override
@@ -377,19 +381,19 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : filtered.isEmpty
-                    ? _buildEmptyState()
-                    : RefreshIndicator(
-                        onRefresh: _refreshOnlineStatuses,
-                        color: XmeyeColors.primary,
-                        child: ListView.builder(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.only(top: 6, bottom: 24),
-                          itemCount: filtered.length,
-                          itemBuilder: (BuildContext context, int index) {
-                            return _buildDeviceCard(filtered[index]);
-                          },
-                        ),
-                      ),
+                ? _buildEmptyState()
+                : RefreshIndicator(
+                    onRefresh: _refreshOnlineStatuses,
+                    color: XmeyeColors.primary,
+                    child: ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.only(top: 6, bottom: 24),
+                      itemCount: filtered.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        return _buildDeviceCard(filtered[index]);
+                      },
+                    ),
+                  ),
           ),
         ],
       ),
@@ -449,6 +453,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     final List<ChannelEntity> channels = device.effectiveChannels;
     final String? errorMsg = _deviceErrors[device.id];
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final DeviceKind kind = device.kind;
 
     return Card(
       elevation: 1,
@@ -462,8 +467,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             onTap: () => _openMonitor(
               device,
               initialChannel: 0,
-              initialGridCount:
-                  device.channelCount > 1 ? _settings.defaultGridCount : 1,
+              initialGridCount: device.isMultiChannel
+                  ? _settings.defaultGridCount
+                  : 1,
             ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
@@ -479,9 +485,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(
-                      device.channelCount > 1
-                          ? Icons.dns_rounded
-                          : Icons.videocam_rounded,
+                      kind.icon,
                       color: device.isOnline
                           ? XmeyeColors.primary
                           : XmeyeColors.textSecondary,
@@ -507,45 +511,21 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: device.isOnline
-                                    ? XmeyeColors.onlineGreen.withValues(
-                                        alpha: 0.15,
-                                      )
-                                    : errorMsg != null
-                                        ? XmeyeColors.recordRed.withValues(
-                                            alpha: 0.15,
-                                          )
-                                        : Colors.grey.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                device.isOnline
-                                    ? 'Online (${device.channelCount} canais)'
-                                    : errorMsg != null
-                                        ? 'Erro de Login'
-                                        : 'Offline',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: device.isOnline
-                                      ? const Color(0xFF2B8A3E)
-                                      : errorMsg != null
-                                          ? XmeyeColors.recordRed
-                                          : XmeyeColors.textSecondary,
-                                ),
-                              ),
+                            _buildStatusBadge(
+                              device,
+                              hasError: errorMsg != null,
                             ),
                           ],
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${device.host}:${device.tcpPort}  •  Usuário: ${device.username}  •  ${device.deviceType}',
+                          <String>[
+                            kind.label,
+                            if (kind.isRecorder)
+                              formatChannelCount(device.channelCount),
+                            '${device.host}:${device.tcpPort}',
+                            'Usuário: ${device.username}',
+                          ].join('  •  '),
                           style: const TextStyle(
                             fontSize: 12.5,
                             color: XmeyeColors.textSecondary,
@@ -568,7 +548,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: isExpanded ? 'Recolher Canais' : 'Expandir Canais',
+                    tooltip: isExpanded
+                        ? (kind.isRecorder ? 'Recolher Canais' : 'Recolher')
+                        : (kind.isRecorder ? 'Expandir Canais' : 'Expandir'),
                     icon: Icon(
                       isExpanded
                           ? Icons.keyboard_arrow_up_rounded
@@ -610,9 +592,10 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                 Expanded(
                   child: _buildDeviceActionButton(
                     icon: Icons.tune_rounded,
-                    label: 'Config NVR',
+                    label: kind.settingsShortLabel,
                     color: XmeyeColors.primary,
-                    tooltip: 'Configurações do NVR (Encode, Disco, Movimento, Rede)',
+                    tooltip:
+                        '${kind.settingsTitle} (Codificação, Disco, Movimento, Rede)',
                     onTap: () => _openNvrSettings(device),
                   ),
                 ),
@@ -645,6 +628,45 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  /// Badge de conectividade. Para gravadores informa também a quantidade de
+  /// canais; para câmeras avulsas mostra apenas o estado.
+  Widget _buildStatusBadge(DeviceEntity device, {required bool hasError}) {
+    final String text;
+    final Color foreground;
+    final Color background;
+    if (device.isOnline) {
+      text = device.kind.isRecorder
+          ? 'Online • ${formatChannelCount(device.channelCount)}'
+          : 'Online';
+      foreground = const Color(0xFF2B8A3E);
+      background = XmeyeColors.onlineGreen.withValues(alpha: 0.15);
+    } else if (hasError) {
+      text = 'Erro de Login';
+      foreground = XmeyeColors.recordRed;
+      background = XmeyeColors.recordRed.withValues(alpha: 0.15);
+    } else {
+      text = 'Offline';
+      foreground = XmeyeColors.textSecondary;
+      background = Colors.grey.withValues(alpha: 0.2);
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: foreground,
+        ),
       ),
     );
   }
@@ -710,136 +732,9 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
               }).toList(),
             ),
             const SizedBox(height: 14),
-            Container(
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: width < 450
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        Padding(
-                          padding: const EdgeInsets.only(left: 2, bottom: 8),
-                          child: Text(
-                            '${channels.length} canais disponíveis',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: XmeyeColors.textSecondary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 8,
-                                  ),
-                                  textStyle: const TextStyle(fontSize: 12),
-                                ),
-                                onPressed: () => _openMonitor(
-                                  device,
-                                  initialChannel: 0,
-                                  initialGridCount: 4,
-                                ),
-                                icon: const Icon(Icons.grid_view_rounded, size: 16),
-                                label: const FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text('Mosaico 4 Telas'),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: XmeyeColors.primary,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 8,
-                                  ),
-                                  textStyle: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                onPressed: () => _openMonitor(
-                                  device,
-                                  initialChannel: 0,
-                                  initialGridCount: device.channelCount > 4 ? 9 : 4,
-                                ),
-                                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                                label: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    device.channelCount > 4
-                                        ? 'Mosaico 9 Telas'
-                                        : 'Preview Todos',
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    )
-                  : Row(
-                      children: <Widget>[
-                        Text(
-                          '${channels.length} canais disponíveis',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: XmeyeColors.textSecondary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const Spacer(),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            textStyle: const TextStyle(fontSize: 12.5),
-                          ),
-                          onPressed: () => _openMonitor(
-                            device,
-                            initialChannel: 0,
-                            initialGridCount: 4,
-                          ),
-                          icon: const Icon(Icons.grid_view_rounded, size: 16),
-                          label: const Text('Mosaico 4 Telas'),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: XmeyeColors.primary,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          onPressed: () => _openMonitor(
-                            device,
-                            initialChannel: 0,
-                            initialGridCount: device.channelCount > 4 ? 9 : 4,
-                          ),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(
-                            device.channelCount > 4
-                                ? 'Mosaico 9 Telas'
-                                : 'Preview Todos',
-                          ),
-                        ),
-                      ],
-                    ),
+              child: _buildChannelFooter(device, compact: width < 450),
             ),
           ],
         );
@@ -847,19 +742,160 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     );
   }
 
+  /// Ações rápidas de visualização ao vivo coerentes com a quantidade de canais:
+  /// - 1 canal: apenas "Assistir ao Vivo" (mosaicos não fazem sentido);
+  /// - 2 a 4 canais: um único mosaico de 4 telas;
+  /// - 5+ canais: mosaicos de 4 e 9 telas.
+  List<_LiveAction> _liveActionsFor(DeviceEntity device) {
+    if (!device.isMultiChannel) {
+      return const <_LiveAction>[
+        _LiveAction(
+          label: 'Assistir ao Vivo',
+          icon: Icons.play_arrow_rounded,
+          gridCount: 1,
+          isPrimary: true,
+        ),
+      ];
+    }
+    if (device.channelCount <= 4) {
+      return const <_LiveAction>[
+        _LiveAction(
+          label: 'Ver Todos ao Vivo',
+          icon: Icons.grid_view_rounded,
+          gridCount: 4,
+          isPrimary: true,
+        ),
+      ];
+    }
+    return const <_LiveAction>[
+      _LiveAction(
+        label: 'Mosaico 4 Telas',
+        icon: Icons.grid_view_rounded,
+        gridCount: 4,
+      ),
+      _LiveAction(
+        label: 'Mosaico 9 Telas',
+        icon: Icons.apps_rounded,
+        gridCount: 9,
+        isPrimary: true,
+      ),
+    ];
+  }
+
+  Widget _buildChannelFooter(DeviceEntity device, {required bool compact}) {
+    final String info = device.isMultiChannel
+        ? '${formatChannelCount(device.channelCount)} disponíveis'
+        : 'Toque na imagem para abrir ao vivo';
+    final Widget infoText = Text(
+      info,
+      style: const TextStyle(
+        fontSize: 12,
+        color: XmeyeColors.textSecondary,
+        fontWeight: FontWeight.w500,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final List<_LiveAction> actions = _liveActionsFor(device);
+
+    if (compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 8),
+            child: infoText,
+          ),
+          Row(
+            children: <Widget>[
+              for (int i = 0; i < actions.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _buildLiveActionButton(
+                    device,
+                    actions[i],
+                    compact: true,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      children: <Widget>[
+        Expanded(child: infoText),
+        for (final _LiveAction action in actions) ...<Widget>[
+          const SizedBox(width: 8),
+          _buildLiveActionButton(device, action, compact: false),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLiveActionButton(
+    DeviceEntity device,
+    _LiveAction action, {
+    required bool compact,
+  }) {
+    final double fontSize = compact ? 12 : 12.5;
+    final EdgeInsets padding = EdgeInsets.symmetric(
+      horizontal: compact ? 6 : 12,
+      vertical: 8,
+    );
+    final Widget label = compact
+        ? FittedBox(fit: BoxFit.scaleDown, child: Text(action.label))
+        : Text(action.label);
+    final Widget icon = Icon(action.icon, size: 17);
+    void onPressed() => _openMonitor(
+      device,
+      initialChannel: 0,
+      initialGridCount: action.gridCount,
+    );
+
+    if (action.isPrimary) {
+      return ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: XmeyeColors.primary,
+          foregroundColor: Colors.white,
+          padding: padding,
+          textStyle: TextStyle(fontSize: fontSize, fontWeight: FontWeight.w600),
+        ),
+        onPressed: onPressed,
+        icon: icon,
+        label: label,
+      );
+    }
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        padding: padding,
+        textStyle: TextStyle(fontSize: fontSize),
+      ),
+      onPressed: onPressed,
+      icon: icon,
+      label: label,
+    );
+  }
+
   Widget _buildCameraCard(DeviceEntity device, ChannelEntity ch) {
     final bool isDualLens = ch.isDualLens;
+    // Em câmeras avulsas o canal é o próprio dispositivo: dispensa o código
+    // "CH-01" e o atalho de gravações (já presente no cabeçalho do card).
+    final bool showChannelInfo = device.isMultiChannel;
+    final String channelSubtitle = <String>[
+      showChannelInfo ? 'Canal ${ch.displayNumber}' : device.kind.label,
+      if (isDualLens) 'Duas Lentes',
+    ].join(' • ');
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(8),
       elevation: 1,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _openMonitor(
-          device,
-          initialChannel: ch.index,
-          initialGridCount: 1,
-        ),
+        onTap: () =>
+            _openMonitor(device, initialChannel: ch.index, initialGridCount: 1),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -874,10 +910,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: <Color>[
-                          Color(0xFF262A34),
-                          Color(0xFF14171E),
-                        ],
+                        colors: <Color>[Color(0xFF262A34), Color(0xFF14171E)],
                       ),
                     ),
                     child: Center(
@@ -891,28 +924,29 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                     ),
                   ),
                   // Badge do Canal (ex: CH-01)
-                  Positioned(
-                    left: 6,
-                    top: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: XmeyeColors.primary.withValues(alpha: 0.9),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        ch.codeLabel,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
+                  if (showChannelInfo)
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: XmeyeColors.primary.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          ch.codeLabel,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                   // Badges superiores direitos: HD e 2 LENTES
                   Positioned(
                     right: 6,
@@ -1016,7 +1050,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Canal ${ch.displayNumber}${isDualLens ? ' • Duas Lentes' : ''}',
+                          channelSubtitle,
                           style: const TextStyle(
                             fontSize: 10.5,
                             color: XmeyeColors.textSecondary,
@@ -1025,25 +1059,26 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
                       ],
                     ),
                   ),
+                  if (showChannelInfo)
+                    IconButton(
+                      tooltip: 'Reprodução Remota (${ch.codeLabel})',
+                      icon: const Icon(
+                        Icons.history_rounded,
+                        size: 20,
+                        color: XmeyeColors.primary,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 30,
+                        minHeight: 30,
+                      ),
+                      onPressed: () =>
+                          _openPlayback(device, initialChannel: ch.index),
+                    ),
                   IconButton(
-                    tooltip: 'Reprodução Remota (${ch.codeLabel})',
-                    icon: const Icon(
-                      Icons.history_rounded,
-                      size: 20,
-                      color: XmeyeColors.primary,
-                    ),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 30,
-                      minHeight: 30,
-                    ),
-                    onPressed: () => _openPlayback(
-                      device,
-                      initialChannel: ch.index,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Configurar Canal (${ch.codeLabel})',
+                    tooltip: showChannelInfo
+                        ? 'Configurar Canal (${ch.codeLabel})'
+                        : 'Configurar Imagem / Codificação',
                     icon: const Icon(
                       Icons.settings_outlined,
                       size: 18,
@@ -1068,4 +1103,19 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
       ),
     );
   }
+}
+
+/// Descreve um atalho de visualização ao vivo exibido no rodapé do card.
+class _LiveAction {
+  final String label;
+  final IconData icon;
+  final int gridCount;
+  final bool isPrimary;
+
+  const _LiveAction({
+    required this.label,
+    required this.icon,
+    required this.gridCount,
+    this.isPrimary = false,
+  });
 }

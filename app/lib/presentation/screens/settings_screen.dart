@@ -7,6 +7,7 @@ import '../../core/theme/xmeye_theme.dart';
 import '../../data/repositories/local_device_repository.dart';
 import '../../domain/entities/app_settings_entity.dart';
 import '../../domain/entities/device_entity.dart';
+import '../widgets/device_kind_icon.dart';
 import 'nvr_settings_screen.dart';
 
 /// Tela completa de Configurações, Informações do Programa e Dados do Criador.
@@ -337,7 +338,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: <Widget>[
             _buildCardHeader(
               Icons.dns_rounded,
-              'Configurações Remotas do NVR (Hardware)',
+              'Configurações Remotas dos Dispositivos (Hardware)',
             ),
             const SizedBox(height: 8),
             const Text(
@@ -351,7 +352,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
                 child: Text(
-                  'Nenhum NVR adicionado ainda. Adicione um dispositivo na aba "Dispositivos".',
+                  'Nenhum gravador ou câmera adicionado ainda. Adicione um dispositivo na aba "Dispositivos".',
                   style: TextStyle(fontSize: 13, color: XmeyeColors.textSecondary),
                 ),
               )
@@ -376,8 +377,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               color: XmeyeColors.primary.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: const Icon(
-                              Icons.dvr_rounded,
+                            child: Icon(
+                              dev.kind.icon,
                               color: XmeyeColors.primary,
                               size: 22,
                             ),
@@ -399,7 +400,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${dev.host}:${dev.tcpPort}  •  ${dev.channelCount} canais  •  ${dev.deviceType}',
+                                  <String>[
+                                    dev.kind.label,
+                                    if (dev.kind.isRecorder)
+                                      formatChannelCount(dev.channelCount),
+                                    '${dev.host}:${dev.tcpPort}',
+                                  ].join('  •  '),
                                   style: const TextStyle(
                                     fontSize: 12,
                                     color: XmeyeColors.textSecondary,
@@ -426,9 +432,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           onPressed: () => _openNvrSettings(dev),
                           icon: const Icon(Icons.tune_rounded, size: 18),
-                          label: const Text(
-                            'Configurar Hardware do NVR',
-                            style: TextStyle(
+                          label: Text(
+                            dev.kind.isRecorder
+                                ? 'Configurar Hardware do ${dev.kind.label}'
+                                : 'Configurar Hardware da Câmera',
+                            style: const TextStyle(
                               fontWeight: FontWeight.w600,
                               fontSize: 13,
                             ),

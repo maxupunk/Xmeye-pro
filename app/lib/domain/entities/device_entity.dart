@@ -1,3 +1,7 @@
+import 'device_kind.dart';
+
+export 'device_kind.dart';
+
 /// Qualidade do fluxo de vídeo (Main Stream HD = 0, Extra Stream SD = 1).
 enum StreamQuality {
   hdMain(0, 'HD'),
@@ -153,6 +157,13 @@ class DeviceEntity {
     this.channels = const [],
     this.isOnline = false,
   });
+
+  /// Categoria funcional (NVR, DVR ou Câmera IP) usada pela interface.
+  DeviceKind get kind =>
+      DeviceKind.resolve(deviceType: deviceType, channelCount: channelCount);
+
+  /// `true` quando o dispositivo expõe mais de um canal de vídeo.
+  bool get isMultiChannel => channelCount > 1;
 
   List<ChannelEntity> get effectiveChannels {
     final int targetCount = channelCount < 1

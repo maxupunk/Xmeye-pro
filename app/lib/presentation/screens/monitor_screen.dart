@@ -1063,7 +1063,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Configurações do NVR',
+                  tooltip: _device.kind.settingsTitle,
                   icon: const Icon(Icons.tune),
                   onPressed: () {
                     Navigator.of(context).push(
@@ -1130,7 +1130,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                       builder: (BuildContext context, double kbps, _) {
                         return Text(
                           'DVRIP ${_device.host}:${_device.tcpPort} • '
-                          'Canal ${activeChannel.displayNumber}/${_device.channelCount} • '
+                          '${_device.isMultiChannel ? 'Canal ${activeChannel.displayNumber}/${_device.channelCount}' : _device.kind.label} • '
                           '${kbps.toStringAsFixed(1)} KB/s',
                           style: const TextStyle(
                             color: Colors.white70,
@@ -1278,7 +1278,7 @@ class _MonitorScreenState extends State<MonitorScreen> {
                         ),
                         _buildCenterAction(
                           icon: Icons.tune_outlined,
-                          label: 'Config NVR',
+                          label: _device.kind.settingsShortLabel,
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(

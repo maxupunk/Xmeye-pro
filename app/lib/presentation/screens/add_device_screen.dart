@@ -49,7 +49,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     final DeviceEntity? dev = widget.existingDevice;
-    _nameCtrl = TextEditingController(text: dev?.name ?? 'NVR Local');
+    _nameCtrl = TextEditingController(text: dev?.name ?? 'Dispositivo Local');
     _hostCtrl = TextEditingController(text: dev?.host ?? '');
     _tcpPortCtrl = TextEditingController(
       text: (dev?.tcpPort ?? 34567).toString(),
@@ -245,7 +245,7 @@ class _AddDeviceScreenState extends State<AddDeviceScreen>
                       controller: _nameCtrl,
                       decoration: const InputDecoration(
                         labelText: 'Nome do Dispositivo',
-                        hintText: 'Ex: NVR-Master',
+                        hintText: 'Ex: Câmera Fachada, NVR Loja',
                         prefixIcon: Icon(Icons.videocam_outlined),
                         border: OutlineInputBorder(),
                       ),
